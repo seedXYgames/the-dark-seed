@@ -389,7 +389,7 @@ const CSS = `
   }
   #seedxy-fab:hover { transform: scale(1.08); border-color: rgba(255,255,255,0.35); }
   #seedxy-fab img { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; }
-  #seedxy-fab .sx-fab-icon { font-size: 22px; }
+  #seedxy-fab .sx-fab-icon { display: block; width: 28px; height: 28px; font-size: 0; background: url('./favicon.svg') center/contain no-repeat; }
 
   #seedxy-toast {
     position: fixed; bottom: 84px; right: 24px;
