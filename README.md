@@ -1,5 +1,7 @@
 # THE DARK SEED
 
+<a href="https://seedxygames.github.io/"><img src="https://seedxygames.github.io/assets/images/seedxy-card.png" alt="SeedXY Games" width="360"></a>
+
 Horror psicologico procedurale in prima persona per browser desktop. Sei un agente di polizia in turno
 notturno in un bosco di montagna di 1 × 1 km: un seed (0–1.000.000) determina mondo, cielo, meteo,
 incarichi e ciò che accade attorno a te. Opera originale; tutto (grafica, suoni, testi) è generato dal codice.
