@@ -1,5 +1,5 @@
 // Punto d'ingresso: collega UI, sessione di gioco, rendering, audio e input.
-import { makeSky } from './world/worldgen';
+import { makeSky, makeWeather } from './world/worldgen';
 import { Engine } from '@babylonjs/core/Engines/engine';
 import { Scene } from '@babylonjs/core/scene';
 import { UniversalCamera } from '@babylonjs/core/Cameras/universalCamera';
@@ -18,6 +18,7 @@ import { Rng, clamp } from './core/rng';
 import { clockString } from './sim/environment';
 import { EYE_HEIGHT, GameSession, type PlayerInput } from './game/session';
 import { t } from './i18n/strings';
+import { Sharpness } from './render/sharpness';
 import { EnvironmentRenderer } from './render/environment';
 import { WorldObjectsRenderer } from './render/worldObjects';
 import { seedMysteries } from './sim/mysteries';
@@ -38,6 +39,7 @@ const tts = new NeuralTts(new Tts(), () => audio.voiceOutput());
 interface View {
   scene: Scene; camera: UniversalCamera; env: EnvironmentRenderer; objs: WorldObjectsRenderer; session: GameSession; silence: SilencePlanner;
 }
+const sharpness = new Sharpness();
 let view: View | null = null;
 let mode: 'boot' | 'menu' | 'game' | 'summary' = 'boot';
 let paused = false;
@@ -70,7 +72,7 @@ function buildView(seed: number, playable: boolean): View {
   camera.inputs.clear();
   scene.activeCamera = camera;
   const session = new GameSession({ seed, lang: settings.lang, simFactory: playable ? createSimulation : undefined, postProcess: seedMysteries });
-  const env = new EnvironmentRenderer(scene, session.model, settings.gfx);
+  const env = new EnvironmentRenderer(scene, session.model, settings.gfx, sharpness);
   const objs = new WorldObjectsRenderer(scene, session.model, settings.gfx, (m: AbstractMesh) => env.addShadowCaster(m));
   return { scene, camera, env, objs, session, silence: new SilencePlanner(seed) };
 }
@@ -107,7 +109,7 @@ function showMenu() {
     // lo sfondo del menu usa un seed proprio, indipendente da quello di gioco
     // …scelto fra quelli che cominciano al tramonto, così il paesaggio si legge
     let menuSeed = Math.floor(Math.random() * 1_000_001);
-    for (let i = 0; i < 60 && makeSky(menuSeed).startHour > 20.1; i++) menuSeed = Math.floor(Math.random() * 1_000_001);
+    for (let i = 0; i < 200 && (makeSky(menuSeed).startHour > 19.9 || makeWeather(menuSeed).baseCloud > 0.4 || makeWeather(menuSeed).baseFog > 0.25); i++) menuSeed = Math.floor(Math.random() * 1_000_001);
     view = buildView(menuSeed, false);
     menuAngle = Math.random() * Math.PI * 2;
     ui.setLoadingProgress(1);
@@ -503,8 +505,8 @@ function menuFrame(v: View, dt: number) {
   const c = s.spec.scenic[0]?.pos ?? s.spec.carSpawn.pos;
   const r = 26;
   const x = clamp(c.x + Math.cos(menuAngle) * r, -660, 660), z = clamp(c.z + Math.sin(menuAngle) * r, -660, 660);
-  v.camera.position.set(x, s.model.heightAt(x, z) + 13, z);
-  v.camera.rotation.set(0.1, menuAngle + Math.PI * 0.6, 0);
+  v.camera.position.set(x, Math.max(s.model.heightAt(x, z), s.model.heightAt(c.x, c.z)) + 23, z); // sopra le cime: nessuna fronda davanti
+  v.camera.rotation.set(0.12, menuAngle + Math.PI * 0.6, 0);
   v.env.setExtreme(NO_EXTREME);
   v.env.update(dt, v.camera.position, s.sky(), s.weather(), s.sim.localAlterations(), { on: false, intensity: 0, phoneGlow: 0 });
   v.objs.sync(s.state, [], v.camera.position, dt, s.sky());
@@ -513,7 +515,7 @@ function menuFrame(v: View, dt: number) {
 let last = performance.now();
 engine.runRenderLoop(() => {
   const now = performance.now();
-  const dt = Math.min(0.1, (now - last) / 1000);
+  const dt = Math.min(0.1, (now - last) / 1000), prev = last;
   last = now;
   frame++;
   if (!view || mode === 'boot') return;
@@ -522,6 +524,7 @@ engine.runRenderLoop(() => {
   if (mode === 'menu') menuFrame(view, dt);
   else gameFrame(view, dt);
   view.scene.render();
+  if (sharpness.frame((now - prev) / 1000)) view.env.applySettings(settings.gfx);
   if (mode === 'game') { syncCameraLook(); drawViewfinder(); }
 });
 

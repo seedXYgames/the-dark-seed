@@ -47,11 +47,12 @@ void main(void){
 Effect.ShadersStore['tdsPrecipFragmentShader'] = `
 precision highp float;
 varying vec2 vUv;varying vec3 vLight;varying float vFade;
-uniform vec4 uColor;uniform float uRound;
+uniform vec4 uColor;uniform float uRound,uGlow;
 void main(void){
   float a=uRound>0.5?smoothstep(1.0,0.25,length(vec2(vUv.x,vUv.y*2.0-1.0))):(1.0-abs(vUv.x))*smoothstep(0.0,0.2,vUv.y)*smoothstep(1.0,0.6,vUv.y);
   a*=uColor.a*vFade;
-  gl_FragColor=vec4(uColor.rgb*vLight*a,a);
+  // i fiocchi schiariscono ciò che hanno dietro: davanti alla neve illuminata non diventano mai puntini scuri
+  gl_FragColor=vec4(uColor.rgb*vLight*a,a*uGlow);
 }`;
 
 class ParticleField {
@@ -76,11 +77,12 @@ class ParticleField {
     vd.applyToMesh(this.mesh, false);
     const names = ['uCam', 'uBox', 'uOffset', 'uVel', 'uTorchPos', 'uTorchDir', 'uAmb'];
     this.mat = new ShaderMaterial('tds.fx.' + name, scene, { vertex: 'tdsPrecip', fragment: 'tdsPrecip' }, {
-      attributes: ['position', 'normal', 'uv'], uniforms: ['view', 'projection', ...names, 'uP', 'uQ', 'uColor', 'uRound'], needAlphaBlending: true,
+      attributes: ['position', 'normal', 'uv'], uniforms: ['view', 'projection', ...names, 'uP', 'uQ', 'uColor', 'uRound', 'uGlow'], needAlphaBlending: true,
     });
     for (const n of names) this.u[n] = u3(this.mat, n);
     this.uP = u4(this.mat, 'uP'); this.uQ = u4(this.mat, 'uQ'); this.uColor = u4(this.mat, 'uColor');
     this.mat.setFloat('uRound', round ? 1 : 0);
+    this.mat.setFloat('uGlow', 1);
     this.u.uBox.set(box[0], box[1], box[2]);
     this.mat.alphaMode = additive ? 6 : 7; // ALPHA_ONEONE : ALPHA_PREMULTIPLIED
     this.mat.backFaceCulling = false; this.mat.disableDepthWrite = true;
@@ -113,6 +115,7 @@ export class WeatherFx {
     this.snow = new ParticleField(s, 'snow', q.snow, [24, 14, 24], true, false);
     this.debris = new ParticleField(s, 'debris', q.debris, [30, 10, 30], true, false);
     this.motes = new ParticleField(s, 'motes', q.motes, [14, 8, 14], true, true);
+    this.snow.mat.setFloat('uGlow', 0.25);
     this.fields = [this.rain, this.snow, this.debris, this.motes];
   }
 
@@ -152,6 +155,7 @@ export class WeatherFx {
     if (common(this.snow, snowD, 0.028, 0.056, rainUp, 0.35, 0.9)) {
       this.snow.step(dt, wx * 3.2, -1.25, wz * 3.2);
       this.snow.uColor.set(0.95, 0.97, 1.0, 0.85);
+      this.snow.u.uAmb.set(ar + 0.16, ag + 0.17, ab + 0.2);
     }
     if (common(this.debris, debrisD, 0.045, 0.07, 0, 0.8, 1.7)) {
       this.debris.step(dt, wx * 8, -0.5, wz * 8);

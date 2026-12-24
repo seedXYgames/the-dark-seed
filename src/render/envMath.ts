@@ -148,7 +148,7 @@ export function skyColors(sky: SkyState, weather: WeatherState, out: SkyPalette 
 export function weatherFogDensity(weather: WeatherState, sky: SkyState): number {
   const night = 1 - sstep(-0.3, -0.08, sky.sunElevation);
   const f = clamp01(weather.fog);
-  let d = 0.0011 + 0.0007 * night + 0.034 * Math.pow(f, 1.6);
+  let d = 0.0008 + 0.0005 * night + 0.04 * Math.pow(f, 1.8);
   if (weather.precipType === 'rain') d += 0.0055 * clamp01(weather.precip);
   else if (weather.precipType === 'snow') d += 0.011 * clamp01(weather.precip);
   return d;
@@ -192,7 +192,7 @@ export interface QualityParams {
 }
 export function qualityParams(q: GraphicsSettings['quality']): QualityParams {
   if (q === 'low') return { nearDist: 60, rockDist: 260, coverRadius: 12, coverCell: 2.2, rain: 1400, snow: 900, debris: 60, motes: 80, shadowMap: 1024, shadowRange: 60, lodInterval: 0.4 };
-  if (q === 'high') return { nearDist: 135, rockDist: 520, coverRadius: 110, coverCell: 1.5, rain: 6000, snow: 4000, debris: 220, motes: 260, shadowMap: 2048, shadowRange: 90, lodInterval: 0.2 };
+  if (q === 'high') return { nearDist: 135, rockDist: 520, coverRadius: 90, coverCell: 1.2, rain: 6000, snow: 4000, debris: 220, motes: 260, shadowMap: 2048, shadowRange: 90, lodInterval: 0.2 };
   return { nearDist: 95, rockDist: 380, coverRadius: 19, coverCell: 1.8, rain: 3500, snow: 2400, debris: 140, motes: 160, shadowMap: 2048, shadowRange: 75, lodInterval: 0.25 };
 }
 

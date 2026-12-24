@@ -22,6 +22,7 @@ import { WaterRenderer } from './water';
 import { SkyRenderer } from './sky';
 import { DistantRenderer } from './distant';
 import { WeatherFx } from './weatherFx';
+import { Sharpness } from './sharpness';
 import { LightingRig } from './lighting';
 
 const NO_EXTREME: ExtremeRenderState = { active: false, codeRain: 0, strip: 0, sky: 0, decompose: 0, stutter: 0, t: 0, seed: 0 };
@@ -49,7 +50,7 @@ export class EnvironmentRenderer implements IEnvironmentRenderer {
   private prevFog: { mode: number; density: number; start: number; end: number; color: Color3 };
   private prevScaling: number;
 
-  constructor(private scene: Scene, private model: WorldModel, gfx: GraphicsSettings) {
+  constructor(private scene: Scene, private model: WorldModel, gfx: GraphicsSettings, private sharpness = new Sharpness()) {
     if (!scene.activeCamera) throw new Error('EnvironmentRenderer: scene.activeCamera is required');
     this.camera = scene.activeCamera;
     this.gfx = { ...gfx };
@@ -76,7 +77,7 @@ export class EnvironmentRenderer implements IEnvironmentRenderer {
     if (this.disposed) return;
     this.gfx = { ...gfx };
     this.q = qualityParams(gfx.quality);
-    this.scene.getEngine().setHardwareScalingLevel(1 / Math.min(1, Math.max(0.5, gfx.renderScale)));
+    this.scene.getEngine().setHardwareScalingLevel(1 / (this.sharpness.ratio * Math.min(1, Math.max(0.5, gfx.renderScale))));
     this.forest.setQuality(this.q, VIEW_ALL);
     this.fx.setQuality(this.q);
     this.rig.applySettings(gfx, this.q);

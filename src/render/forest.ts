@@ -4,6 +4,7 @@ import type { Scene } from '@babylonjs/core/scene';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import '@babylonjs/core/Meshes/thinInstanceMesh';
+import { MaterialPluginBase } from '@babylonjs/core/Materials/materialPluginBase';
 import type { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { BoundingInfo } from '@babylonjs/core/Culling/boundingInfo';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
@@ -13,6 +14,8 @@ import { CHUNK_N, CHUNK_SIZE, chunkCenter, chunkDistance, chunkIndex, groupByChu
 import { makeEnvMaterial, sampleField, type TerrainFields } from './terrainMesh';
 
 type C3 = [number, number, number];
+/** Resa dei colori della vegetazione: verdi pieni e leggibili anche con poca luce, come in Detector Contest. */
+const TINT: Record<'tree' | 'rock' | 'bush' | 'cover', C3> = { tree: [1.95, 2.0, 1.7], rock: [1.55, 1.5, 1.45], bush: [1.7, 1.75, 1.3], cover: [1.75, 1.75, 1.35] };
 
 /** Costruttore di mesh con orientamento automatico dei triangoli verso l'esterno e normali lisce. */
 class Builder {
@@ -33,7 +36,8 @@ class Builder {
     if (nx * ox + ny * oy + nz * oz > 0) { this.idx.push(a, c, b); } else { this.idx.push(a, b, c); nx = -nx; ny = -ny; nz = -nz; }
     for (const q of [a, b, c]) { this.nor[q * 3] += nx; this.nor[q * 3 + 1] += ny; this.nor[q * 3 + 2] += nz; }
   }
-  data(upBias = 0): VertexData {
+  data(upBias = 0, tint: C3 = [1, 1, 1]): VertexData {
+    for (let i = 0; i < this.col.length; i++) if (i % 4 < 3) this.col[i] *= tint[i % 4];
     const n = this.nor;
     for (let i = 0; i < n.length; i += 3) {
       n[i + 1] += upBias * Math.hypot(n[i], n[i + 1], n[i + 2]);
@@ -158,32 +162,15 @@ function buildTree(variant: number): VertexData {
       b.tri(p0, p1, tip, mx, my, mz); b.tri(p1, p2, tip, mx, my, mz); b.tri(p2, p0, tip, mx, my, mz);
     }
   }
-  return b.data(variant === 5 ? 0 : 0.35);
+  return b.data(variant === 5 ? 0 : 0.35, TINT.tree);
 }
 
-/** LOD lontano delle conifere: due coni a quattro lati, altezza e raggio unitari, grigio (colore dall'istanza). */
-function buildFarConifer(): VertexData {
-  const b = new Builder(), r = new Rng('tds.far.c');
-  const g = (k: number): C3 => [k, k, k];
-  for (const [y, h, rad] of [[0.12, 0.6, 1], [0.5, 0.5, 0.62]] as const) {
-    const ring: number[] = [];
-    for (let i = 0; i < 4; i++) { const a = (i / 4) * 6.283 + y * 3; ring.push(b.v(Math.cos(a) * rad, y, Math.sin(a) * rad, g(0.62 + 0.25 * r.next()))); }
-    const apex = b.v(0, y + h, 0, g(1.15));
-    for (let i = 0; i < 4; i++) b.tri(ring[i], ring[(i + 1) % 4], apex, 0, y + 0.1, 0);
-  }
-  const a = b.v(-0.07, 0, 0, g(0.5)), c = b.v(0.07, 0, 0, g(0.5)), d = b.v(0, 0.3, 0.07, g(0.5));
-  b.tri(a, c, d, 0, 0.1, 5); b.tri(a, c, d, 0, 0.1, -5);
-  return b.data(0.35);
-}
-function buildFarBroadleaf(): VertexData {
-  const b = new Builder(), r = new Rng('tds.far.b');
-  const g = (k: number): C3 => [k, k, k];
-  const top = b.v(0, 1, 0, g(1.15)), bot = b.v(0, 0.32, 0, g(0.5));
-  const ring: number[] = [];
-  for (let i = 0; i < 4; i++) { const a = (i / 4) * 6.283; ring.push(b.v(Math.cos(a), 0.62 + 0.1 * r.next(), Math.sin(a), g(0.7 + 0.2 * r.next()))); }
-  for (let i = 0; i < 4; i++) { b.tri(ring[i], ring[(i + 1) % 4], top, 0, 0.65, 0); b.tri(ring[i], ring[(i + 1) % 4], bot, 0, 0.65, 0); }
-  const a = b.v(-0.08, 0, 0, g(0.9)), c = b.v(0.08, 0, 0, g(0.9)), d = b.v(0, 0.45, 0.05, g(0.9));
-  b.tri(a, c, d, 0, 0.1, 5); b.tri(a, c, d, 0, 0.1, -5);
+/** Sagoma lontana in misura unitaria (altezza e raggio 1): conifera oppure latifoglia. Il colore arriva dall'istanza. */
+function buildFar(broad: boolean): VertexData {
+  const b = new Builder(), r = new Rng('tds.far'), lo: C3 = [0.72, 0.72, 0.76], hi: C3 = [1.3, 1.3, 1.15];
+  trunk(b, r, -0.05, 0.4, 0.07, 0.05, [1.2, 0.9, 0.7], 3);
+  if (broad) blob(b, r, 0, 0.68, 0, 0.95, 0.3, lo, hi, 5);
+  else { tier(b, r, 0.17, 0.5, 1, 0.03, lo, hi, 6); tier(b, r, 0.46, 0.54, 0.62, 0.03, lo, hi, 5); }
   return b.data(0.35);
 }
 
@@ -191,24 +178,29 @@ function buildRock(seed: number): VertexData {
   const b = new Builder(), r = new Rng('tds.rock.' + seed);
   const c: C3 = [0.27, 0.27, 0.26], d: C3 = [0.17, 0.18, 0.16];
   blob(b, r, 0, 0.28, 0, 0.95, 0.62, d, c, 6);
-  return b.data(0.1);
+  return b.data(0.1, TINT.rock);
 }
 
-/** Cespuglio alto (nocciolo, rovo, ginepro): masse di fogliame su fusti sottili. Altezza nominale ~1,4 m. */
+/** Cespuglio alto (nocciolo, rovo, ginepro): foglie larghe disposte a spirale su una cupola. Altezza nominale ~1,2 m. */
 function buildBush(kind: number): VertexData {
   const b = new Builder(), r = new Rng('tds.bush.' + kind);
-  const lo: C3 = kind === 0 ? [0.05, 0.10, 0.05] : kind === 1 ? [0.07, 0.09, 0.04] : [0.04, 0.08, 0.06];
-  const hi: C3 = kind === 0 ? [0.10, 0.17, 0.07] : kind === 1 ? [0.14, 0.15, 0.06] : [0.07, 0.13, 0.09];
-  const stem: C3 = [0.16, 0.12, 0.09];
-  const n = kind === 2 ? 3 : 5;
+  const c: C3 = kind === 0 ? [0.12, 0.2, 0.08] : kind === 1 ? [0.18, 0.18, 0.07] : [0.08, 0.16, 0.1];
+  const n = 46, wide = kind === 2 ? 0.5 : 0.75, tall = kind === 2 ? 1.25 : 1.0;
   for (let i = 0; i < n; i++) {
-    const a = (i / n) * 6.28 + r.next(), d = i === 0 ? 0.05 : 0.3 + 0.35 * r.next(), x = Math.cos(a) * d, z = Math.sin(a) * d;
-    const cy = (kind === 2 ? 0.5 : i === 0 ? 1.0 : 0.5) + 0.35 * r.next(), rx = 0.3 + 0.2 * r.next(), ry = (kind === 2 ? 0.5 : 0.3) + 0.18 * r.next();
-    const p = b.v(x * 0.3 - 0.03, 0, z * 0.3, stem, 0.8), q = b.v(x * 0.3 + 0.03, 0, z * 0.3, stem, 0.8), t = b.v(x, cy, z, stem);
-    b.tri(p, q, t, x, 0.3, z + 5); b.tri(p, q, t, x, 0.3, z - 5);
-    blob(b, r, x, cy, z, rx, ry, lo, hi, 5);
+    // dal ciuffo in cima (chiaro) ai rami bassi e larghi (scuri)
+    const f = (i + 0.5) / n, a = i * 2.4 + r.next() * 0.5, ca = Math.cos(a), sa = Math.sin(a);
+    const rad = wide * Math.sqrt(f) * (0.85 + 0.3 * r.next()), y = tall * (1 - f * f * 0.85) * (0.9 + 0.2 * r.next()), len = 0.26 + 0.14 * r.next(), w = 0.1 + 0.05 * r.next();
+    const k = (0.6 + 0.6 * (1 - f)) * (0.85 + 0.3 * r.next()), x = ca * rad, z = sa * rad;
+    const p0 = b.v(x * 0.55, y - 0.16, z * 0.55, c, 0.45 * k), p1 = b.v(x - sa * w, y, z + ca * w, c, 0.9 * k), p2 = b.v(x + sa * w, y, z - ca * w, c, 1.05 * k);
+    const p3 = b.v(x + ca * len, y - 0.05 - 0.12 * f, z + sa * len, c, 1.45 * k);
+    b.tri(p0, p1, p2, 0, -5, 0); b.tri(p1, p2, p3, 0, -5, 0);
   }
-  return b.data(0.3);
+  for (let i = 0; i < 4; i++) {
+    const a = i * 1.57 + r.next(), x = Math.cos(a) * 0.3, z = Math.sin(a) * 0.3, stem: C3 = [0.16, 0.12, 0.09];
+    const p = b.v(-0.025, -0.05, 0, stem, 0.7), q = b.v(0.025, -0.05, 0, stem, 0.7), t = b.v(x, tall * 0.7, z, stem);
+    b.tri(p, q, t, 0, 0.3, -5);
+  }
+  return b.data(0.8, TINT.bush);
 }
 const NBUSH = 3;
 const BUSH_CELL = 6.5;
@@ -234,10 +226,16 @@ function buildCover(kind: number): VertexData {
       b.tri(p0, p1, p2, 0, -5, 0); b.tri(p1, p2, p3, 0, -5, 0);
     }
   } else { // cespuglio basso
-    blob(b, r, 0, 0.22, 0, 0.4, 0.3, [0.05, 0.09, 0.05], [0.085, 0.13, 0.065], 5);
-    blob(b, r, 0.3, 0.16, 0.18, 0.27, 0.2, [0.05, 0.09, 0.05], [0.09, 0.13, 0.06], 5);
+    // foglie larghe e chiare: una massa tonda e scura si scambia per un sasso
+    const c: C3 = [0.17, 0.27, 0.09];
+    for (let i = 0; i < 16; i++) {
+      const a = i * 2.4 + r.next() * 0.5, f = (i + 0.5) / 16, len = 0.14 + 0.28 * f, y = 0.42 - 0.26 * f + 0.06 * r.next(), w = 0.075 + 0.03 * r.next();
+      const ca = Math.cos(a), sa = Math.sin(a), k = 0.8 + 0.4 * r.next();
+      const p0 = b.v(0, 0.02, 0, c, 0.5), p1 = b.v(ca * len * 0.6 - sa * w, y, sa * len * 0.6 + ca * w, c, 0.85 * k), p2 = b.v(ca * len * 0.6 + sa * w, y, sa * len * 0.6 - ca * w, c, 0.95 * k), p3 = b.v(ca * len * 1.3, y + 0.05, sa * len * 1.3, c, 1.35 * k);
+      b.tri(p0, p1, p2, 0, -5, 0); b.tri(p1, p2, p3, 0, -5, 0);
+    }
   }
-  return b.data(kind === 2 ? 0.3 : 1.5);
+  return b.data(1.5, TINT.cover);
 }
 
 function writeMatrix(m: Float32Array, o: number, x: number, y: number, z: number, rot: number, sx: number, sy: number, sz: number): void {
@@ -246,6 +244,20 @@ function writeMatrix(m: Float32Array, o: number, x: number, y: number, z: number
   m[o + 4] = 0; m[o + 5] = sy; m[o + 6] = 0; m[o + 7] = 0;
   m[o + 8] = s * sz; m[o + 9] = 0; m[o + 10] = c * sz; m[o + 11] = 0;
   m[o + 12] = x; m[o + 13] = y; m[o + 14] = z; m[o + 15] = 1;
+}
+
+/** Le fronde a un passo dagli occhi si diradano: non coprono mai la vista con un triangolo scuro. I tronchi restano. */
+class LeafFade extends MaterialPluginBase {
+  constructor(material: StandardMaterial) { super(material, 'TdsLeafFade', 200, undefined, true, true); }
+  override getClassName(): string { return 'TdsLeafFade'; }
+  override getCustomCode(shaderType: string): { [k: string]: string } | null {
+    return shaderType === 'fragment' ? {
+      CUSTOM_FRAGMENT_MAIN_BEGIN: `
+#if defined(VERTEXCOLOR) || defined(INSTANCESCOLOR)
+if(vColor.g>vColor.r&&distance(vEyePosition.xyz,vPositionW)<2.2+1.4*fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(0.06711056,0.00583715)))))discard;
+#endif`,
+    } : null;
+  }
 }
 
 export interface ForestChunk {
@@ -274,6 +286,7 @@ export class ForestRenderer {
 
   constructor(private scene: Scene, private model: WorldModel, private fields: TerrainFields, private q: QualityParams, private drawDistance: number) {
     this.treeMaterial = makeEnvMaterial('tds.tree', scene, 0.25, 0.0085);
+    new LeafFade(this.treeMaterial);
     this.rockMaterial = makeEnvMaterial('tds.rock', scene, 0.3);
     this.coverMaterial = makeEnvMaterial('tds.cover', scene, 0.6, 0.2);
     this.coverMaterial.backFaceCulling = false;
@@ -300,8 +313,8 @@ export class ForestRenderer {
     // Nota: la geometria NON è condivisa tra i chunk, perché i buffer delle thin instances vivono sulla geometria.
     type Src = { vd: VertexData; material: StandardMaterial };
     const nearSrc: Src[] = VARIANTS.map((_, v) => ({ vd: buildTree(v), material: this.treeMaterial }));
-    const farC: Src = { vd: buildFarConifer(), material: this.treeMaterial };
-    const farB: Src = { vd: buildFarBroadleaf(), material: this.treeMaterial };
+    const farC: Src = { vd: buildFar(false), material: this.treeMaterial };
+    const farB: Src = { vd: buildFar(true), material: this.treeMaterial };
     const rockSrc: Src = { vd: buildRock(1), material: this.rockMaterial };
 
     const trees = model.trees, rocks = model.rocks;
@@ -365,7 +378,7 @@ export class ForestRenderer {
           const hsc = s * (0.9 + 0.25 * hash3(k, 3, 17));
           writeMatrix(mats, o * 16, trees[k * 5] - ch.x, ys[li] - ch.y, trees[k * 5 + 1] - ch.z, trees[k * 5 + 4], V.r * s * 0.92, V.h * hsc, V.r * s * 0.92);
           const t = 0.8 + 0.4 * hash3(k, 1, 17), w = (hash3(k, 2, 17) - 0.5) * 0.16;
-          cols[o * 4] = V.col[0] * t * (1 + w); cols[o * 4 + 1] = V.col[1] * t; cols[o * 4 + 2] = V.col[2] * t * (1 - w); cols[o * 4 + 3] = 1;
+          cols[o * 4] = V.col[0] * TINT.tree[0] * t * (1 + w); cols[o * 4 + 1] = V.col[1] * TINT.tree[1] * t; cols[o * 4 + 2] = V.col[2] * TINT.tree[2] * t * (1 - w); cols[o * 4 + 3] = 1;
           o++;
         });
         ch.far.push(instance(`tds.trees.f${grp}.${ci}`, grp ? farB : farC, mats, cols, ch, 4, ymin, ymax + 26));
@@ -432,7 +445,7 @@ export class ForestRenderer {
         if (d > R || Math.abs(x) > 760 || Math.abs(z) > 760) continue;
         if (model.pathMaskAt(x, z) > 0.02 || model.waterDepthAt(x, z) > 0 || model.nearBuildingAt(x, z)) continue;
         const fd = sampleField(this.fields.forest, x, z);
-        if (fd < 0.1 && hash3(i, j, 7006) > 0.25) continue; // POI e radure curate: quasi nulla
+        if (fd < 0.1 && hash3(i, j, 7006) > 0.5) continue; // POI e radure curate: quasi nulla
         if (sampleField(this.fields.slope, x, z) > 0.8) continue;
         const kind = fd > 0.5 ? (h < 0.24 ? 1 : h < 0.44 ? 2 : 0) : (h < 0.4 ? 0 : h < 0.55 ? 2 : 1);
         const n = counts[kind];

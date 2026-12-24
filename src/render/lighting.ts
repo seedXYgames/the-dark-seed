@@ -1,5 +1,5 @@
 // Luci dell'ambiente: emisferica, luna/sole con ombre che seguono la camera, torcia con fascio volumetrico,
-// bagliore del telefono, luci anomale, post-process finale (calibrazione display, vignettatura, grana, FXAA).
+// bagliore del telefono, luci anomale, post-process finale (calibrazione display, resa dei colori, vignettatura, grana).
 import type { Scene } from '@babylonjs/core/scene';
 import type { Camera } from '@babylonjs/core/Cameras/camera';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
@@ -16,7 +16,6 @@ import { Effect } from '@babylonjs/core/Materials/effect';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import { PostProcess } from '@babylonjs/core/PostProcesses/postProcess';
-import { FxaaPostProcess } from '@babylonjs/core/PostProcesses/fxaaPostProcess';
 import { Vector3, type Vector4 } from '@babylonjs/core/Maths/math.vector';
 import type { LocalAlterations, TorchRender } from '../core/api';
 import type { GraphicsSettings } from '../core/contracts';
@@ -67,6 +66,10 @@ float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(
 void main(void){
   vec3 c=texture2D(textureSampler,vUV).rgb;
   c=pow(max(c,vec3(0.0)),vec3(uCal.y))*uCal.x;
+  // resa: colori più pieni e un filo di contrasto, le ombre restano ombre
+  float l=dot(c,vec3(0.3,0.59,0.11));
+  c=max(mix(vec3(l),c,1.2),vec3(0.0));
+  c=mix(c,c*c*(3.0-2.0*c),0.22*smoothstep(0.0,0.5,l));
   vec2 q=vUV-0.5;
   c*=1.0-uCal.z*dot(q,q)*1.5;
   c+=(h21(vUV*917.0+fract(uTime)*31.0)-0.5)*uCal.w*(0.35+c);
@@ -112,7 +115,6 @@ export class LightingRig {
   private anomLight: PointLight | null = null;
   private beam: Mesh; private beamMat: ShaderMaterial; private uBeam: Vector4;
   private anom: ReturnType<typeof makeSpriteMesh>;
-  private fxaa: FxaaPostProcess | null = null;
   private final: PostProcess | null = null;
   private casters: AbstractMesh[] = [];
   private shadowRange = 75;
@@ -168,15 +170,14 @@ export class LightingRig {
     this.cal = calibration(gfx.brightness);
     this.shadowRange = q.shadowRange;
     const engine = this.scene.getEngine();
-    // post-process: ordine FXAA → finale
-    const wantFxaa = gfx.antialias;
-    if (!this.final || wantFxaa !== !!this.fxaa) {
-      this.final?.dispose(this.camera); this.final = null;
-      this.fxaa?.dispose(this.camera); this.fxaa = null;
-      if (wantFxaa) this.fxaa = new FxaaPostProcess('tds.fxaa', 1.0, this.camera, Texture.BILINEAR_SAMPLINGMODE, engine);
+    // post-process unico: i bordi li leviga il multicampionamento, che non sfoca l'immagine come il vecchio FXAA
+    const samples = gfx.antialias ? 4 : 1;
+    if (this.final) this.final.samples = samples;
+    else {
       this.final = new PostProcess('tds.final', 'tdsFinal', ['uCal', 'uTime'], null, 1.0, this.camera, Texture.BILINEAR_SAMPLINGMODE, engine);
+      this.final.samples = samples;
       this.final.onApply = (effect) => {
-        effect.setFloat4('uCal', this.cal.gain, 1 / this.cal.gamma, 0.55, 0.018);
+        effect.setFloat4('uCal', this.cal.gain, 1 / this.cal.gamma, 0.38, 0.012);
         effect.setFloat('uTime', this.time);
       };
     }
@@ -317,8 +318,8 @@ export class LightingRig {
   }
 
   dispose(): void {
-    this.final?.dispose(this.camera); this.fxaa?.dispose(this.camera);
-    this.final = null; this.fxaa = null;
+    this.final?.dispose(this.camera);
+    this.final = null;
     this.shadowGenerator?.dispose(); this.shadowGenerator = null;
     this.torchShadow?.dispose(); this.torchShadow = null;
     this.torchTex.dispose(); this.smooth.clear();

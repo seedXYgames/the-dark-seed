@@ -68,7 +68,10 @@ if(tdsWind.w>0.0){
     };
     if (shaderType !== 'fragment') return null;
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: '#ifdef TDSENV\n' + TORCH_PROFILE_GLSL.replace(/tdsTorchMask/g, 'tdsEnvTorchMask') + '\n#endif\n',
+      CUSTOM_FRAGMENT_DEFINITIONS: '#ifdef TDSENV\n' +
+        // manto nevoso con onde e grana, non un piano uniforme
+        'float tdsHs(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}\n' +
+        'float tdsVn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(tdsHs(i),tdsHs(i+vec2(1.0,0.0)),f.x),mix(tdsHs(i+vec2(0.0,1.0)),tdsHs(i+vec2(1.0,1.0)),f.x),f.y);}\n' + TORCH_PROFILE_GLSL.replace(/tdsTorchMask/g, 'tdsEnvTorchMask') + '\n#endif\n',
       CUSTOM_FRAGMENT_BEFORE_FOG: `
 #ifdef TDSENV
 vec3 tdsPreFog=color.rgb;
@@ -76,7 +79,7 @@ vec3 tdsPreFog=color.rgb;
       CUSTOM_FRAGMENT_UPDATE_DIFFUSE: `
 #ifdef TDSENV
 float tdsSnowM=tdsEnv.x*smoothstep(tdsEnv.w,tdsEnv.w+0.3,normalW.y);
-baseColor.rgb=mix(baseColor.rgb*(1.0-0.38*tdsEnv.y),vec3(0.80,0.85,0.93),tdsSnowM*0.92);
+baseColor.rgb=mix(baseColor.rgb*(1.0-0.38*tdsEnv.y),vec3(0.80,0.86,0.95)*(0.86+0.2*tdsVn(vPositionW.xz*0.55)*tdsVn(vPositionW.xz*0.13+7.0)+0.06*tdsVn(vPositionW.xz*9.0)),tdsSnowM*0.92);
 #endif`,
       CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: `
 #ifdef TDSENV
@@ -167,12 +170,12 @@ function paintGround(model: WorldModel, fields: TerrainFields): Uint8Array {
       const grain = hash2(px, pz, salt + 5);
       // suolo del bosco ↔ prato
       const open = 1 - sstep(0.18, 0.55, fd + (nB - 0.5) * 0.25);
-      let r = mix(mix(0.105, 0.150, nA), mix(0.150, 0.215, nA), open);
-      let g = mix(mix(0.115, 0.135, nA), mix(0.225, 0.300, nB), open);
-      let b = mix(mix(0.060, 0.075, nB), mix(0.085, 0.110, nA), open);
+      let r = mix(mix(0.150, 0.205, nA), mix(0.190, 0.300, nA), open);
+      let g = mix(mix(0.150, 0.185, nA), mix(0.285, 0.375, nB), open);
+      let b = mix(mix(0.080, 0.095, nB), mix(0.105, 0.130, nA), open);
       // chiazze di aghi/foglie morte nel bosco
       const litter = sstep(0.55, 0.75, nB) * (1 - open) * 0.6;
-      r = mix(r, 0.20, litter); g = mix(g, 0.145, litter); b = mix(b, 0.08, litter);
+      r = mix(r, 0.30, litter); g = mix(g, 0.205, litter); b = mix(b, 0.11, litter);
       // roccia e ghiaione sui pendii e sul bordo
       const m = Math.max(Math.abs(x), Math.abs(z));
       const rock = clamp01(sstep(0.55, 0.95, sl + (nB - 0.5) * 0.3) + sstep(0.9, 1.4, sl) * 0.5) * (m > WORLD_HALF - 10 ? 0.75 : 1);
@@ -203,7 +206,7 @@ function paintGround(model: WorldModel, fields: TerrainFields): Uint8Array {
         if (kind === 2) {
           const c = 0.30 + 0.07 * nB + 0.06 * (grain - 0.5);
           const edge = 1 - sstep(0.3, 0.75, pmask); // banchina di ghiaia più chiara
-          r = mix(r, c + 0.08 * edge, w); g = mix(g, c + 0.07 * edge, w); b = mix(b, c * 1.04 + 0.05 * edge, w);
+          r = mix(r, c * 1.16 + 0.1 * edge, w); g = mix(g, c * 1.04 + 0.07 * edge, w); b = mix(b, c * 0.86 + 0.03 * edge, w); // ghiaia calda
         } else {
           const c = 0.86 + 0.3 * (nB - 0.5) + 0.2 * (grain - 0.5);
           r = mix(r, 0.47 * c, w); g = mix(g, 0.37 * c, w); b = mix(b, 0.24 * c, w);
@@ -262,13 +265,13 @@ export class TerrainRenderer {
     this.groundTex.anisotropicFilteringLevel = 8;
     this.detailTex = RawTexture.CreateRGBATexture(paintDetail(256), 256, 256, scene, true, false, Texture.TRILINEAR_SAMPLINGMODE);
     this.detailTex.wrapU = this.detailTex.wrapV = Texture.WRAP_ADDRESSMODE;
-    this.detailTex.uScale = this.detailTex.vScale = (GRID_MAX - GRID_MIN) / 3.5;
-    this.detailTex.anisotropicFilteringLevel = 4;
+    this.detailTex.uScale = this.detailTex.vScale = (GRID_MAX - GRID_MIN) / 2.6;
+    this.detailTex.anisotropicFilteringLevel = 8;
     const mat = makeEnvMaterial('tds.terrain', scene, 0.2);
     mat.diffuseTexture = this.groundTex;
     mat.detailMap.texture = this.detailTex;
     mat.detailMap.isEnabled = true;
-    mat.detailMap.diffuseBlendLevel = 0.6;
+    mat.detailMap.diffuseBlendLevel = 0.34;
     mat.detailMap.bumpLevel = 0;
     this.material = mat;
 
