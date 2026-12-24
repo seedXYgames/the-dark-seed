@@ -97,7 +97,7 @@ export function skyColors(sky: SkyState, weather: WeatherState, out: SkyPalette 
   const cl = clamp01(weather.cloud);
   // nuvole: grigio legato alla luminosità del cielo, appena rischiarate dalla luna
   const skyL = luma(out.horizon) * 0.55 + luma(out.zenith) * 0.45;
-  const cb = skyL * mix(0.9, 0.42, cl) + 0.004;
+  const cb = skyL * mix(0.9, 0.42, cl) + 0.004 + 0.018 * night; // il cielo coperto non è mai nero del tutto
   out.cloud[0] = cb * 0.95 + 0.004 * ml; out.cloud[1] = cb * 0.98 + 0.006 * ml; out.cloud[2] = cb * 1.12 + 0.01 * ml;
   // bordi illuminati: dal sole al crepuscolo, dalla luna di notte
   const glowK = sstep(-0.2, -0.03, e) * (1 - sstep(0.1, 0.3, e));
@@ -113,7 +113,7 @@ export function skyColors(sky: SkyState, weather: WeatherState, out: SkyPalette 
   for (let k = 0; k < 3; k++) {
     const base = mix(mix(out.horizon[k], out.zenith[k], 0.45) * 0.8, out.cloud[k], cl * 0.8) * dim;
     const grey = luma(out.horizon) * dim * 0.9 + 0.006 * ml;
-    out.fog[k] = mix(base, grey, fg * 0.6);
+    out.fog[k] = mix(base, grey, fg * 0.6) + (0.012 + 0.004 * k) * night;
   }
   // l'orizzonte visibile sotto la coltre tende al colore delle nuvole
   for (let k = 0; k < 3; k++) out.horizon[k] = mix(out.horizon[k], out.cloud[k] * 1.15, cl * cl * 0.85);

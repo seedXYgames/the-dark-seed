@@ -188,6 +188,7 @@ export class EnvironmentRenderer implements IEnvironmentRenderer {
     mist[1] = this.mistY = this.mistY === null || Math.abs(gy - this.mistY) > 25 ? gy : this.mistY + (gy - this.mistY) * Math.min(1, dt * 0.5);
     mist[2] = (mist[2] + adt * 0.012 * envShared.windX) % 1024; mist[3] = (mist[3] + adt * 0.012 * envShared.windZ) % 1024;
 
+    this.rig.indoor += ((this.model.indoorsAt(camPos.x, camPos.z) ? 1 : 0) - this.rig.indoor) * (1 - Math.exp(-dt * 3));
     this.rig.update(dt, camPos, pal, alter, torch, weather.fog + (dens > 0.004 ? 0.08 : 0), precip, this.fx.flash, strip);
     const tpos = this.rig.torchPos, tdir = this.rig.torchDir;
     envShared.torchP[0] = tpos.x; envShared.torchP[1] = tpos.y; envShared.torchP[2] = tpos.z; envShared.torchP[3] = this.rig.torchLevel;

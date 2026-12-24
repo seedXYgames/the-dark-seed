@@ -23,6 +23,7 @@ import { calibration, clamp01, type QualityParams, type SkyPalette } from './env
 import { makeSpriteMesh, setSprite } from './distant';
 const smoothstep01 = (x: number): number => { const t = x < 0 ? 0 : x > 1 ? 1 : x; return t * t * (3 - 2 * t); };
 import { u3, u4 } from './sky';
+import { envShared } from './terrainMesh';
 import { TORCH_ANGLE, TORCH_POWER, TORCH_RANGE, TORCH_COLOR, torchProfile } from '../core/torch';
 
 Effect.ShadersStore['tdsBeamVertexShader'] = `
@@ -134,6 +135,8 @@ export class LightingRig {
   private smooth = new Map<string, { x: number; y: number; z: number; seen: number; sx: number; sz: number; age: number }>();
   private frame = 0;
   /** Posizione e direzione mondo della torcia (per acqua e precipitazioni). */
+  /** 0 all'aperto, 1 dentro un edificio (cambia piano, come l'occhio). */
+  indoor = 0;
   readonly torchPos = new Vector3();
   readonly torchDir = new Vector3(0, 0, 1);
   torchLevel = 0;
@@ -264,9 +267,11 @@ export class LightingRig {
 
   update(dt: number, cam: { x: number; y: number; z: number }, pal: SkyPalette, alter: LocalAlterations, torch: TorchRender, fogAmount: number, precip: number, flash: number, strip: number): void {
     this.time += dt;
-    const ai = pal.ambientIntensity + flash;
+    // di notte l'occhio si abitua: un chiarore diffuso lascia leggere le sagome anche senza luna
+    const ai = pal.ambientIntensity + (0.2 - 0.13 * envShared.snow) * (1 - 0.9 * this.indoor) * pal.night + flash;
     this.hemi.intensity = ai;
-    this.hemi.diffuse.set(pal.ambientColor[0], pal.ambientColor[1], pal.ambientColor[2]);
+    const gr = 0.5 * pal.night, ac = pal.ambientColor; // di notte i colori si spengono
+    this.hemi.diffuse.set(ac[0] + (0.8 - ac[0]) * gr, ac[1] + (0.92 - ac[1]) * gr, ac[2] + (1.15 - ac[2]) * gr);
     this.hemi.groundColor.set(pal.groundColor[0], pal.groundColor[1], pal.groundColor[2]);
     // luna / sole, con deviazione locale delle ombre
     const sk = alter.shadowSkew, c = Math.cos(sk), s = Math.sin(sk);
@@ -295,7 +300,7 @@ export class LightingRig {
     // torcia e telefono
     const ti = torch.on ? clamp01(torch.intensity) : 0;
     this.torchLevel = ti;
-    this.torch.intensity = ti * TORCH_POWER;
+    this.torch.intensity = ti * TORCH_POWER * (3.2 - 2.1 * Math.max(envShared.snow, 0.85 * this.indoor)); // le chiome scure assorbono la luce, la neve la rimanda
     // la matrice della texture proiettata non segue da sola il genitore: va rinfrescata a ogni frame
     this.torch.projectionTextureUpDirection = this.camera.getDirection(Vector3.UpReadOnly);
     const tOn = ti > 0.01;
