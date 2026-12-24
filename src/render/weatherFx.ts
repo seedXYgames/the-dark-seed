@@ -19,6 +19,7 @@ uniform mat4 view,projection;
 uniform vec3 uCam,uBox,uOffset,uVel,uTorchPos,uTorchDir,uAmb;
 uniform vec4 uP; // width, length, density, upFraction
 uniform vec4 uQ; // swayAmp, swayFreq, time, torch
+uniform vec4 uRoom,uRoomB; // edificio più vicino: centro xz, coseno e seno, poi mezza larghezza, mezza profondità, tetto
 varying vec2 vUv;varying vec3 vLight;varying float vFade;
 ${TORCH_PROFILE_GLSL}
 void main(void){
@@ -37,6 +38,9 @@ void main(void){
   vc.xyz+=va*(uv.y-0.5)*uP.y;
   gl_Position=projection*vc;
   if(fract(normal.z*7.31)>uP.z)gl_Position=vec4(2.0,2.0,2.0,1.0);
+  // al chiuso non piove e non nevica
+  vec2 rd=p.xz-uRoom.xy,rl=abs(vec2(rd.x*uRoom.z-rd.y*uRoom.w,rd.x*uRoom.w+rd.y*uRoom.z));
+  if(rl.x<uRoomB.x&&rl.y<uRoomB.y&&p.y<uRoomB.z)gl_Position=vec4(2.0,2.0,2.0,1.0);
   vUv=uv;
   vec3 L=p-uTorchPos;float d=length(L);L/=max(d,0.001);
   float cone=tdsTorchMask(p-uTorchPos,uTorchDir)*max(0.0,1.0-d/30.0);
@@ -58,7 +62,7 @@ void main(void){
 class ParticleField {
   mesh: Mesh; mat: ShaderMaterial;
   u: Record<string, Vector3> = {};
-  uP: Vector4; uQ: Vector4; uColor: Vector4;
+  uP: Vector4; uQ: Vector4; uColor: Vector4; uRoom: Vector4; uRoomB: Vector4;
   ox = 0; oy = 0; oz = 0;
   constructor(scene: Scene, name: string, readonly count: number, readonly box: [number, number, number], round: boolean, additive: boolean) {
     const r = new Rng('tds.fx.' + name);
@@ -77,10 +81,11 @@ class ParticleField {
     vd.applyToMesh(this.mesh, false);
     const names = ['uCam', 'uBox', 'uOffset', 'uVel', 'uTorchPos', 'uTorchDir', 'uAmb'];
     this.mat = new ShaderMaterial('tds.fx.' + name, scene, { vertex: 'tdsPrecip', fragment: 'tdsPrecip' }, {
-      attributes: ['position', 'normal', 'uv'], uniforms: ['view', 'projection', ...names, 'uP', 'uQ', 'uColor', 'uRound', 'uGlow'], needAlphaBlending: true,
+      attributes: ['position', 'normal', 'uv'], uniforms: ['view', 'projection', ...names, 'uP', 'uQ', 'uRoom', 'uRoomB', 'uColor', 'uRound', 'uGlow'], needAlphaBlending: true,
     });
     for (const n of names) this.u[n] = u3(this.mat, n);
     this.uP = u4(this.mat, 'uP'); this.uQ = u4(this.mat, 'uQ'); this.uColor = u4(this.mat, 'uColor');
+    this.uRoom = u4(this.mat, 'uRoom'); this.uRoomB = u4(this.mat, 'uRoomB');
     this.mat.setFloat('uRound', round ? 1 : 0);
     this.mat.setFloat('uGlow', 1);
     this.u.uBox.set(box[0], box[1], box[2]);
@@ -117,6 +122,14 @@ export class WeatherFx {
     this.motes = new ParticleField(s, 'motes', q.motes, [14, 8, 14], true, true);
     this.snow.mat.setFloat('uGlow', 0.25);
     this.fields = [this.rain, this.snow, this.debris, this.motes];
+  }
+
+  /** Edificio al riparo dal quale non cade nulla (il più vicino alla camera), o null. */
+  shelter(b: { pos: { x: number; z: number }; rotY: number; w: number; d: number; h: number; floorY: number } | null): void {
+    for (const f of [this.rain, this.snow, this.debris]) {
+      if (b) { f.uRoom.set(b.pos.x, b.pos.z, Math.cos(b.rotY), Math.sin(b.rotY)); f.uRoomB.set(b.w / 2, b.d / 2, b.floorY + b.h, 0); }
+      else f.uRoomB.set(0, 0, -1e6, 0);
+    }
   }
 
   setQuality(q: QualityParams): void {

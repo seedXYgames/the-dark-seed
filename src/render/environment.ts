@@ -202,6 +202,9 @@ export class EnvironmentRenderer implements IEnvironmentRenderer {
     const moonAmount = sstep(-0.02, 0.08, sky.moonElevation) * clamp01(sky.moonIllum) * (1 - 0.9 * clamp01(weather.cloud)) * (0.25 + 0.75 * pal.night);
     this.water.update(this.animTime, camPos, pal, this.moonDir, moonAmount, clamp01(alter.reflectionShift), this.rig.torchPos, this.rig.torchDir,
       this.rig.torchLevel, fogMode, dens, fStart, fEnd, strip);
+    let near: (typeof this.model.spec.buildings)[number] | null = null, nd = 32;
+    for (const b of this.model.spec.buildings) { const d = Math.hypot(b.pos.x - camPos.x, b.pos.z - camPos.z); if (d < nd) { nd = d; near = b; } }
+    this.fx.shelter(near);
     this.fx.update(adt, this.animTime, camPos, weather, pal, clamp01(alter.rainUp), clamp01(alter.dustFloat), this.rig.torchPos, this.rig.torchDir, this.rig.torchLevel);
 
     if (e.active && e.decompose > 0) this.applyDecompose(camPos.x, camPos.z);

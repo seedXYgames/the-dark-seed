@@ -155,6 +155,7 @@ function unlockPointer() { wantLock = false; zooming = false; if (document.point
 const callbacks: UiCallbacks = {
   onStartGame: (seed) => startGame(seed),
   onSettingsChanged: (s) => {
+    if (s.gfx.quality !== settings.gfx.quality) sharpness.reset();
     settings = s;
     view?.env.applySettings(s.gfx); view?.objs.applySettings(s.gfx);
     if (view && view.session.state.lang !== s.lang) view.session.setLang(s.lang);

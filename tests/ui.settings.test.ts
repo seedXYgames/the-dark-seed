@@ -28,9 +28,10 @@ describe('sanitizeSettings', () => {
     });
     expect(s).toEqual(DEFAULT_SETTINGS);
   });
-  it('keeps language and brightness only', () => {
+  it('keeps language, brightness and quality; the rest follows from quality', () => {
     const v = { lang: 'en', gfx: { brightness: 1.1, quality: 'low', renderScale: 0.7, shadows: false, antialias: false, drawDistance: 555, fogEffects: false } };
-    expect(sanitizeSettings(v)).toEqual({ lang: 'en', gfx: { ...DEFAULT_SETTINGS.gfx, brightness: 1.1 } });
+    expect(sanitizeSettings(v)).toEqual({ lang: 'en', gfx: { ...applyQualityPreset({ ...DEFAULT_SETTINGS.gfx, brightness: 1.1 }, 'low'), drawDistance: DEFAULT_SETTINGS.gfx.drawDistance } });
+    expect(sanitizeSettings({ lang: 'en', gfx: { ...v.gfx, quality: 'high' } })).toEqual({ lang: 'en', gfx: { ...DEFAULT_SETTINGS.gfx, brightness: 1.1 } });
   });
   it('uses the fallback language only when none is stored', () => {
     expect(sanitizeSettings({}, 'en').lang).toBe('en');
