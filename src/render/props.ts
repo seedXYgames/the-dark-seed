@@ -4,7 +4,8 @@ import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import type { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import type { BuildingSpec, Lang, ObjState, WorldObjectSpec } from '../core/contracts';
-import { Geo, type Ctx, type V3, makeCanvasTexture, mixHex, texPlane } from './meshUtil';
+import { Geo, type Ctx, type V3, makeCanvasTexture, mixHex, skin, texPlane } from './meshUtil';
+import { BUILD } from './realAssets';
 import { doorAngle, DOOR_GAP, DOOR_H, hashStr, wrapText } from './objMath';
 import { PAL_DOOR, PAL_ROOF } from './buildings';
 import { buildCar, buildTrunkLid } from './vehicles';
@@ -22,6 +23,7 @@ export interface PropEnv { b?: BuildingSpec; lang: Lang; wf: number; gy: (lx: nu
 
 export const TENT_COLORS = [0x8a4a2a, 0x3f5a4a, 0x3a5068, 0x8a7a3a, 0x6e3a3a, 0x6a6e70];
 const WOOD = 0x6f5d47, DKWOOD = 0x4a3d30, STEEL = 0x2a2e2c, GREEN = 0x26332c, PALE = 0xd8d2c0, CONC = 0x8c8a80;
+skin(BUILD.floor, WOOD, DKWOOD); skin(BUILD.concrete, CONC); skin(BUILD.rust, STEEL);
 
 /** Chiave delle proprietà che richiedono la ricostruzione della mesh (non animabili). */
 export function structKey(o: WorldObjectSpec, st: ObjState, lang: Lang): string {

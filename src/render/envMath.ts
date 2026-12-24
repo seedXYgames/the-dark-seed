@@ -187,13 +187,14 @@ export function calibrate(v: number, brightness: number): number {
 // ---------------------------------------------------------------- qualità, chunk, LOD
 
 export interface QualityParams {
-  nearDist: number; rockDist: number; coverRadius: number; coverCell: number; rain: number; snow: number; debris: number; motes: number;
+  /** Oltre questa distanza gli alberi sono quadri; entro `treeDist` hanno tutte le fronde. */
+  nearDist: number; treeDist: number; plantRadius: number; grassRadius: number; rain: number; snow: number; debris: number; motes: number;
   shadowMap: number; shadowRange: number; lodInterval: number;
 }
 export function qualityParams(q: GraphicsSettings['quality']): QualityParams {
-  if (q === 'low') return { nearDist: 60, rockDist: 260, coverRadius: 12, coverCell: 2.2, rain: 1400, snow: 900, debris: 60, motes: 80, shadowMap: 1024, shadowRange: 60, lodInterval: 0.4 };
-  if (q === 'high') return { nearDist: 135, rockDist: 520, coverRadius: 90, coverCell: 1.2, rain: 6000, snow: 4000, debris: 220, motes: 260, shadowMap: 2048, shadowRange: 90, lodInterval: 0.2 };
-  return { nearDist: 95, rockDist: 380, coverRadius: 19, coverCell: 1.8, rain: 3500, snow: 2400, debris: 140, motes: 160, shadowMap: 2048, shadowRange: 75, lodInterval: 0.25 };
+  if (q === 'low') return { nearDist: 60, treeDist: 18, plantRadius: 28, grassRadius: 20, rain: 1400, snow: 900, debris: 60, motes: 80, shadowMap: 1024, shadowRange: 60, lodInterval: 0.4 };
+  if (q === 'high') return { nearDist: 125, treeDist: 42, plantRadius: 70, grassRadius: 46, rain: 6000, snow: 4000, debris: 220, motes: 260, shadowMap: 2048, shadowRange: 90, lodInterval: 0.2 };
+  return { nearDist: 90, treeDist: 28, plantRadius: 45, grassRadius: 32, rain: 3500, snow: 2400, debris: 140, motes: 160, shadowMap: 2048, shadowRange: 75, lodInterval: 0.25 };
 }
 
 /** Tutto il mondo resta disegnato: nessun oggetto compare o scompare con la distanza (solo il dettaglio cambia). */

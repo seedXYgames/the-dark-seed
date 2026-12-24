@@ -14,7 +14,6 @@ import type { WorldModel } from '../world/model';
 import {
   clamp01, dirFromAzEl, distantHaze, fogDensity, fogLinear, hash3, makePalette, mix, qualityParams, skyColors, sstep, stutterTime,
   type QualityParams, type RGB,
-  VIEW_ALL,
 } from './envMath';
 import { TerrainRenderer, envShared } from './terrainMesh';
 import { ForestRenderer } from './forest';
@@ -58,7 +57,7 @@ export class EnvironmentRenderer implements IEnvironmentRenderer {
     this.prevFog = { mode: scene.fogMode, density: scene.fogDensity, start: scene.fogStart, end: scene.fogEnd, color: scene.fogColor.clone() };
     this.prevScaling = scene.getEngine().getHardwareScalingLevel();
     this.terrain = new TerrainRenderer(scene, model);
-    this.forest = new ForestRenderer(scene, model, this.terrain.fields, this.q, VIEW_ALL);
+    this.forest = new ForestRenderer(scene, model, this.terrain.fields, this.q, this.terrain.groundColor);
     this.water = new WaterRenderer(scene, model);
     this.sky = new SkyRenderer(scene);
     this.distant = new DistantRenderer(scene, model);
@@ -78,7 +77,7 @@ export class EnvironmentRenderer implements IEnvironmentRenderer {
     this.gfx = { ...gfx };
     this.q = qualityParams(gfx.quality);
     this.scene.getEngine().setHardwareScalingLevel(1 / (this.sharpness.ratio * Math.min(1, Math.max(0.5, gfx.renderScale))));
-    this.forest.setQuality(this.q, VIEW_ALL);
+    this.forest.setQuality(this.q);
     this.fx.setQuality(this.q);
     this.rig.applySettings(gfx, this.q);
     this.terrain.setReceiveShadows(gfx.shadows);
@@ -96,6 +95,7 @@ export class EnvironmentRenderer implements IEnvironmentRenderer {
     e.decompose = clamp01(state.decompose); e.stutter = clamp01(state.stutter); e.t = state.t; e.seed = state.seed;
   }
 
+  private mistY: number | null = null;
   private restoreDecompose(): void {
     if (!this.decomposed) return;
     this.decomposed = false;
@@ -103,6 +103,7 @@ export class EnvironmentRenderer implements IEnvironmentRenderer {
       c.mesh.position.set(c.x, c.y, c.z); c.mesh.scaling.set(1, 1, 1); c.mesh.rotation.set(0, 0, 0);
       c.mesh.freezeWorldMatrix();
     }
+    for (const m of this.forest.dynamic) { m.position.set(0, 0, 0); m.scaling.set(1, 1, 1); }
     for (const ch of this.forest.chunks) {
       const all = ch.rocks ? [...ch.near, ...ch.far, ...ch.bushes, ch.rocks] : [...ch.near, ...ch.far, ...ch.bushes];
       for (const m of all) { m.position.set(ch.x, ch.y, ch.z); m.scaling.set(1, 1, 1); m.rotation.set(0, 0, 0); m.freezeWorldMatrix(); }
@@ -124,6 +125,11 @@ export class EnvironmentRenderer implements IEnvironmentRenderer {
       c.mesh.scaling.set(1 - 0.06 * a * Math.abs(h2), 1 + h1 * 0.8 * a, 1 - 0.06 * a * Math.abs(h1));
       c.mesh.freezeWorldMatrix();
     }
+    // vegetazione vicina: ogni gruppo si sposta e si allunga per conto suo
+    this.forest.dynamic.forEach((m, k) => {
+      const h3 = hash3(k, seed, step) - 0.5, h4 = hash3(k, seed + 7, Math.floor(step / 2)) - 0.5;
+      m.position.set(h3 * 8 * a, (h4 * 12 + 6 * smooth * h3) * a, h4 * 8 * a); m.scaling.y = 1 + h3 * 0.06 * a;
+    });
     for (const ch of this.forest.chunks) {
       if (ch.lod === 2) continue;
       i++;
@@ -175,6 +181,12 @@ export class EnvironmentRenderer implements IEnvironmentRenderer {
     this.windPhase += adt * (0.7 + 1.6 * weather.wind);
     const wAmp = 0.1 + 0.9 * clamp01(weather.wind);
     envShared.windX = Math.sin(weather.windDir) * wAmp; envShared.windZ = Math.cos(weather.windDir) * wAmp; envShared.time = this.windPhase % 4096;
+
+    // foschia al suolo: umidità, notte e calma di vento; la quota segue piano il giocatore
+    const mist = envShared.mist, gy = this.model.heightAt(camPos.x, camPos.z);
+    mist[0] = this.gfx.fogEffects ? clamp01((0.22 + 0.4 * pal.night + 0.7 * weather.fog + 0.25 * envShared.wet) * (1 - 0.45 * clamp01(weather.wind))) * (1 - strip) : 0;
+    mist[1] = this.mistY = this.mistY === null || Math.abs(gy - this.mistY) > 25 ? gy : this.mistY + (gy - this.mistY) * Math.min(1, dt * 0.5);
+    mist[2] = (mist[2] + adt * 0.012 * envShared.windX) % 1024; mist[3] = (mist[3] + adt * 0.012 * envShared.windZ) % 1024;
 
     this.rig.update(dt, camPos, pal, alter, torch, weather.fog + (dens > 0.004 ? 0.08 : 0), precip, this.fx.flash, strip);
     const tpos = this.rig.torchPos, tdir = this.rig.torchDir;

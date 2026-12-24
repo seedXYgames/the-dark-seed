@@ -3,7 +3,8 @@ import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import type { BuildingSpec } from '../core/contracts';
 import { toWorld, type Platform } from '../world/model';
-import { Geo, type Ctx, type V3, mixHex } from './meshUtil';
+import { Geo, type Ctx, type V3, mixHex, skin } from './meshUtil';
+import { BUILD } from './realAssets';
 import { cabinWallSegments, DOOR_GAP, DOOR_H, WALL_T } from './objMath';
 
 export const PAL_WALL = [0x6b5540, 0x7a6a55, 0x5c6657, 0x80684e, 0x7a4f43, 0x86806c];
@@ -12,6 +13,9 @@ export const PAL_ROOF = [0x3b3a36, 0x4a3a30, 0x2f3d35, 0x55423a, 0x3a3f46, 0x4b4
 export const PAL_TRIM = [0xcfc6b0, 0xb8b09a, 0xd8d2c0, 0x9c8f78, 0xc9c0b0, 0xe0dccd];
 export const PAL_DOOR = [0x4a3526, 0x2f4a3a, 0x6e2a25, 0x3b3f4a, 0x5a4a30, 0x3d4d45];
 const STONE = 0x77756c, PLANK = 0x7b6a52, DARK = 0x191613, STEEL = 0x3d4a40, CONCRETE = 0x8c8a80;
+
+skin(BUILD.plank, ...PAL_WALL, ...PAL_HOUSE); skin(BUILD.slate, ...PAL_ROOF); skin(BUILD.floor, PLANK, 0x6f5d47, 0x5f4f3c, 0x4a3d30); skin(BUILD.concrete, STONE, CONCRETE, 0xb8b4a6, 0xc4c0b4, 0xb4b0a4);
+skin(BUILD.rust, STEEL, 0x6a6e6a, 0x9aa0a4); skin(BUILD.log, ...PAL_DOOR);
 
 export interface Built { node: TransformNode; drift: TransformNode; meshes: Mesh[]; win?: Mesh }
 
@@ -107,7 +111,8 @@ export function buildBuilding(c: Ctx, b: BuildingSpec, parent: TransformNode): B
       break;
     }
     case 'house': {
-      const hc = PAL_HOUSE[p], dk = mixHex(hc, 0, 0.18), sh = PAL_DOOR[(p + 2) % 6];
+      const hc = PAL_HOUSE[p], dk = mixHex(hc, 0, 0.18), inner = mixHex(hc, 0xffffff, 0.25), sh = PAL_DOOR[(p + 2) % 6];
+      g.paint(BUILD.plaster, inner, mixHex(inner, 0, 0.15));
       const T = WALL_T, open = b.enterable, fz = open ? hd + T : hd;
       g.box(0, -0.3, 0, w + 0.16 + (open ? 2 * T : 0), 0.5, d + 0.16 + (open ? 2 * T : 0), STONE);
       if (!open) {
@@ -120,7 +125,6 @@ export function buildBuilding(c: Ctx, b: BuildingSpec, parent: TransformNode): B
         g.jit = 0.04;
         for (const sg of cabinWallSegments(b)) if (!sg.door) g.box(sg.lx, h / 2, sg.lz, sg.hx * 2, h, sg.hz * 2, hc, 1);
         g.box(b.doorOffset, (DOOR_H + h) / 2, hd, DOOR_GAP * 2, h - DOOR_H, T * 2, hc);
-        const inner = mixHex(hc, 0xffffff, 0.25);
         g.box(0, h / 2, -hd + T + 0.004, w - 2 * T, h, 0.008, inner);
         for (const sx of [-1, 1]) g.box(sx * (hw - T - 0.004), h / 2, 0, 0.008, h, d - 2 * T, inner);
         g.box(0, h - 0.02, 0, w, 0.06, d, mixHex(inner, 0, 0.15)); // soffitto
@@ -183,6 +187,7 @@ export function buildBuilding(c: Ctx, b: BuildingSpec, parent: TransformNode): B
     }
     case 'shed': {
       const mc = [0x56605a, 0x5d5a52, 0x4a5560][p % 3];
+      g.paint(BUILD.rust, mc, mixHex(mc, 0, 0.25), mixHex(roof, 0x556055, 0.4));
       g.box(0, h / 2 - 0.15, 0, w, h + 0.3, d, mc);
       const rib = mixHex(mc, 0, 0.25);
       for (let x = -hw + 0.2; x < hw; x += 0.4) { if (Math.abs(x) > DOOR_GAP + 0.15) g.box(x, h / 2, hd + 0.012, 0.05, h, 0.024, rib); g.box(x, h / 2, -hd - 0.012, 0.05, h, 0.024, rib); }
@@ -213,6 +218,7 @@ export function buildBuilding(c: Ctx, b: BuildingSpec, parent: TransformNode): B
     case 'church': {
       // navata con tetto a capanna lungo z, campanile in facciata con cuspide e croce
       const hc = mixHex(PAL_HOUSE[p], 0xd8d2c4, 0.45), dk = mixHex(hc, 0, 0.2), rise = hw * 0.75;
+      g.paint(BUILD.plaster, hc, mixHex(hc, 0, 0.08)).paint(BUILD.concrete, dk, mixHex(STONE, hc, 0.3));
       g.box(0, -0.3, 0, w + 0.3, 0.5, d + 0.3, STONE);
       g.box(0, h / 2, 0, w, h, d, hc, 1);
       g.box(0, 0.45, 0, w + 0.04, 0.9, d + 0.04, mixHex(STONE, hc, 0.3), 3);
@@ -243,7 +249,7 @@ export function buildBuilding(c: Ctx, b: BuildingSpec, parent: TransformNode): B
         const hsh = Math.sin((b.palette + 3) * 91.7 + r * 12.9 + k * 4.1) * 43758.5, f = hsh - Math.floor(hsh);
         if (f < 0.18) continue;
         const gx = -3.6 + k * 2.4 + (f - 0.5) * 0.4, gz = -hd - 3 - r * 2.5;
-        g.push().tr(gx, 0, gz).ry((f - 0.5) * 0.3);
+        g.push().tr(gx, 0, gz).ry((f - 0.5) * 0.3).paint(BUILD.concrete, mixHex(STONE, 0x3a3a34, f * 0.5));
         if (f > 0.75) g.box(0, 0.55, 0, 0.08, 1.1, 0.08, 0x8a8478).box(0, 0.78, 0, 0.5, 0.08, 0.08, 0x8a8478);
         else g.box(0, 0.38, 0, 0.55, 0.76, 0.12, mixHex(STONE, 0x3a3a34, f * 0.5)).box(0, 0.78, 0, 0.45, 0.08, 0.12, mixHex(STONE, 0x3a3a34, f * 0.5));
         g.box(0, -0.02, 0.6, 0.6, 0.06, 1.1, mixHex(STONE, 0x2c2a24, 0.5));
@@ -254,6 +260,7 @@ export function buildBuilding(c: Ctx, b: BuildingSpec, parent: TransformNode): B
     case 'barn': {
       // fienile di legno scuro con portone scorrevole
       const wood = mixHex(0x6e3a2c, PAL_WALL[p], 0.35), dk = mixHex(wood, 0, 0.3);
+      g.paint(BUILD.log, wood, dk, mixHex(dk, 0xffffff, 0.2));
       g.box(0, h / 2 - 0.1, 0, w, h + 0.2, d, wood, 1);
       for (let x = -hw + 0.3; x < hw; x += 0.3) for (const sz of [-1, 1]) g.box(x, h / 2, sz * (hd + 0.01), 0.03, h, 0.02, dk);
       const rise = hd * 0.8;
@@ -269,6 +276,7 @@ export function buildBuilding(c: Ctx, b: BuildingSpec, parent: TransformNode): B
     case 'mill': {
       // segheria: capannone di assi, tetto in lamiera, portone, nastro della sega sotto una tettoia laterale
       const wood = mixHex(0x5b4a38, PAL_WALL[p], 0.3), dk = mixHex(wood, 0, 0.35), tin = 0x6a6e6a;
+      g.paint(BUILD.log, wood, dk).paint(BUILD.rust, mixHex(tin, 0x7a4a30, 0.35));
       g.box(0, h / 2 - 0.1, 0, w, h + 0.2, d, wood, 1);
       for (let x = -hw + 0.25; x < hw; x += 0.5) for (const sz of [-1, 1]) g.box(x, h / 2, sz * (hd + 0.012), 0.04, h, 0.02, dk);
       g.push().ry(Math.PI / 2);

@@ -11,6 +11,7 @@ import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTextur
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Constants } from '@babylonjs/core/Engines/constants';
 import type { GraphicsSettings } from '../core/contracts';
+import { encodeSkin, SurfacePlugin } from './surface';
 
 export type V3 = [number, number, number];
 const ID = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -20,6 +21,12 @@ export function mixHex(a: number, b: number, t: number): number {
   const A = rgb(a), Bc = rgb(b);
   const f = (i: number) => Math.round((A[i] + (Bc[i] - A[i]) * t) * 255);
   return (f(0) << 16) | (f(1) << 8) | f(2);
+}
+
+/** Colore → materiale fotografico (indici di `BUILD`), per i colori che ovunque indicano la stessa cosa. */
+const SKINS = new Map<number, number>();
+export function skin(id: number, ...hexes: number[]): void {
+  for (const h of hexes) for (const t of [0, 0.08, 0.12, 0.15, 0.18, 0.2, 0.22, 0.25, 0.3, 0.35]) if (!SKINS.has(mixHex(h, 0, t))) SKINS.set(mixHex(h, 0, t), id);
 }
 
 /** Accumulatore di geometria: ogni primitiva è trasformata dalla matrice corrente e orientata verso l'esterno. */
@@ -52,7 +59,12 @@ export class Geo {
   rz(a: number): this { const c = Math.cos(a), s = Math.sin(a); return this.mul([c, -s, 0, s, c, 0, 0, 0, 1]); }
   sc(x: number, y: number, z: number): this { return this.mul([x, 0, 0, 0, y, 0, 0, 0, z]); }
 
+  private own: Map<number, number> | null = null;
+  private skinNow = 1;
+  /** Materiale di un colore solo per questa costruzione. */
+  paint(id: number, ...hexes: number[]): this { this.own ??= new Map(); for (const h of hexes) this.own.set(h, id); return this; }
   private c3(hex: number): V3 {
+    this.skinNow = encodeSkin(this.own?.get(hex) ?? SKINS.get(hex) ?? -1);
     const c = rgb(hex), k = 1 + (this.rnd() - 0.5) * 2 * this.jit;
     return [Math.min(1, c[0] * k), Math.min(1, c[1] * k), Math.min(1, c[2] * k)];
   }
@@ -77,7 +89,7 @@ export class Geo {
       if (nx * h[0] + ny * h[1] + nz * h[2] < 0) { w = w.slice().reverse(); nx = -nx; ny = -ny; nz = -nz; }
     }
     const base = this.pos.length / 3;
-    for (const p of w) { this.pos.push(p[0], p[1], p[2]); this.nor.push(nx, ny, nz); this.col.push(c[0], c[1], c[2], 1); }
+    for (const p of w) { this.pos.push(p[0], p[1], p[2]); this.nor.push(nx, ny, nz); this.col.push(c[0], c[1], c[2], this.skinNow); }
     this.idx.push(base, base + 1, base + 2);
     if (w.length === 4) this.idx.push(base, base + 2, base + 3);
   }
@@ -232,6 +244,7 @@ export class Mats {
   constructor(readonly scene: Scene) {
     this.vc = this.make('obj.vc', 0xffffff);
     this.vc2 = this.make('obj.vc2', 0xffffff, 0, { twoSided: true });
+    new SurfacePlugin(this.vc); new SurfacePlugin(this.vc2);
     this.black = this.make('obj.black', 0x020203, 0, { unlit: true });
     this.bulbOn = this.make('obj.bulbOn', 0xffe2a8, 0xffc978, { unlit: true });
     this.bulbOff = this.make('obj.bulbOff', 0x8d8a78);

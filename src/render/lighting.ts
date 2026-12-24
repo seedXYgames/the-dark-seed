@@ -56,23 +56,48 @@ void main(void){
   float a=g*uBeam.a;
   gl_FragColor=vec4(uBeam.rgb*a,a);
 }`;
-Effect.ShadersStore['tdsFinalFragmentShader'] = `
+// Bagliore selettivo: solo ciò che è davvero luminoso (lampade, cielo al tramonto, riflessi) sborda, a un quarto di risoluzione.
+Effect.ShadersStore['tdsBrightFragmentShader'] = `
 precision highp float;
 varying vec2 vUV;
 uniform sampler2D textureSampler;
-uniform vec4 uCal; // gain, 1/gamma, vignette, grain
-uniform float uTime;
-float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+uniform vec2 uTexel;
+vec3 b(vec2 o){vec3 c=min(texture2D(textureSampler,vUV+o*uTexel).rgb,vec3(4.0));float l=max(c.r,max(c.g,c.b));return c*smoothstep(0.62,1.15,l)/(1.0+0.25*l);}
+void main(void){gl_FragColor=vec4((b(vec2(-1.0,-1.0))+b(vec2(1.0,-1.0))+b(vec2(-1.0,1.0))+b(vec2(1.0,1.0)))*0.25,1.0);}`;
+Effect.ShadersStore['tdsBlurFragmentShader'] = `
+precision highp float;
+varying vec2 vUV;
+uniform sampler2D textureSampler;
+uniform vec2 uStep;
 void main(void){
-  vec3 c=texture2D(textureSampler,vUV).rgb;
-  c=pow(max(c,vec3(0.0)),vec3(uCal.y))*uCal.x;
-  // resa: colori più pieni e un filo di contrasto, le ombre restano ombre
+  vec3 c=texture2D(textureSampler,vUV).rgb*0.16;
+  for(int i=1;i<=6;i++){float f=float(i),w=0.14*exp(-f*f*0.085);c+=(texture2D(textureSampler,vUV+uStep*(f*1.5-0.5)).rgb+texture2D(textureSampler,vUV-uStep*(f*1.5-0.5)).rgb)*w;}
+  gl_FragColor=vec4(c,1.0);
+}`;
+Effect.ShadersStore['tdsFinalFragmentShader'] = `
+precision highp float;
+varying vec2 vUV;
+uniform sampler2D textureSampler; // bagliore
+uniform sampler2D uScene;
+uniform vec4 uCal; // gain, 1/gamma, vignette, grain
+uniform vec2 uTime; // tempo, intensità del bagliore
+float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+vec3 aces(vec3 x){return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0);}
+void main(void){
+  vec3 c=max(texture2D(uScene,vUV).rgb,vec3(0.0));
+  c+=texture2D(textureSampler,vUV).rgb*uTime.y;
+  c=pow(c,vec3(uCal.y))*uCal.x;
+  // curva ACES in luce lineare: alte luci che si piegano invece di tagliarsi. Il buio resta leggibile: sotto una soglia vince l'originale
+  vec3 lin=pow(c,vec3(2.2)),t=pow(aces(lin*0.86),vec3(1.0/2.2));
   float l=dot(c,vec3(0.3,0.59,0.11));
-  c=max(mix(vec3(l),c,1.2),vec3(0.0));
-  c=mix(c,c*c*(3.0-2.0*c),0.22*smoothstep(0.0,0.5,l));
+  c=mix(c,t,0.35+0.65*smoothstep(0.02,0.3,l));
+  // resa: ombre fredde, luci calde, colore appena trattenuto
+  l=dot(c,vec3(0.3,0.59,0.11));
+  c=max(mix(vec3(l),c,mix(0.86,1.04,smoothstep(0.03,0.4,l))),vec3(0.0));
+  c*=mix(vec3(0.95,1.0,1.07),vec3(1.03,1.0,0.965),smoothstep(0.05,0.55,l));
   vec2 q=vUV-0.5;
   c*=1.0-uCal.z*dot(q,q)*1.5;
-  c+=(h21(vUV*917.0+fract(uTime)*31.0)-0.5)*uCal.w*(0.35+c);
+  c+=(h21(vUV*917.0+fract(uTime.x)*31.0)-0.5)*uCal.w*(0.35+c);
   gl_FragColor=vec4(c,1.0);
 }`;
 
@@ -115,12 +140,13 @@ export class LightingRig {
   private anomLight: PointLight | null = null;
   private beam: Mesh; private beamMat: ShaderMaterial; private uBeam: Vector4;
   private anom: ReturnType<typeof makeSpriteMesh>;
-  private final: PostProcess | null = null;
+  /** Luci forti, sfocatura in due passate, resa finale. */
+  private chain: PostProcess[] = [];
   private casters: AbstractMesh[] = [];
   private shadowRange = 75;
   private right = new Vector3(); private up = new Vector3(); private dir = new Vector3();
   private cal = { gain: 1, gamma: 1 };
-  private time = 0;
+  private time = 0; private torchWarm = 0;
 
   constructor(private scene: Scene, private camera: Camera) {
     this.anom = makeSpriteMesh(scene, 'tds.anomLights', MAX_ANOM, true);
@@ -172,14 +198,24 @@ export class LightingRig {
     const engine = this.scene.getEngine();
     // post-process unico: i bordi li leviga il multicampionamento, che non sfoca l'immagine come il vecchio FXAA
     const samples = gfx.antialias ? 4 : 1;
-    if (this.final) this.final.samples = samples;
+    if (this.chain.length) this.chain[0].samples = samples;
     else {
-      this.final = new PostProcess('tds.final', 'tdsFinal', ['uCal', 'uTime'], null, 1.0, this.camera, Texture.BILINEAR_SAMPLINGMODE, engine);
-      this.final.samples = samples;
-      this.final.onApply = (effect) => {
-        effect.setFloat4('uCal', this.cal.gain, 1 / this.cal.gamma, 0.38, 0.012);
-        effect.setFloat('uTime', this.time);
+      const mk = (name: string, frag: string, uniforms: string[], samplers: string[] | null, ratio: number, type: number) =>
+        new PostProcess(name, frag, uniforms, samplers, ratio, this.camera, Texture.BILINEAR_SAMPLINGMODE, engine, false, null, type);
+      // la scena si disegna in mezza precisione: le luci oltre il bianco conservano la loro forza
+      const half = engine.getCaps().textureHalfFloatRender ? 2 : 0;
+      const bright = mk('tds.bright', 'tdsBright', ['uTexel'], null, 1, half), h = mk('tds.blurH', 'tdsBlur', ['uStep'], null, 0.25, half), v = mk('tds.blurV', 'tdsBlur', ['uStep'], null, 0.25, half);
+      const final = mk('tds.final', 'tdsFinal', ['uCal', 'uTime'], ['uScene'], 0.25, half);
+      bright.samples = samples;
+      bright.onApply = (e) => { e.setFloat2('uTexel', 1 / bright.width, 1 / bright.height); };
+      h.onApply = (e) => { e.setFloat2('uStep', 1 / h.width, 0); };
+      v.onApply = (e) => { e.setFloat2('uStep', 0, 1 / v.height); };
+      final.onApply = (e) => {
+        e.setTextureFromPostProcess('uScene', bright);
+        e.setFloat4('uCal', this.cal.gain, 1 / this.cal.gamma, 0.42, 0.014);
+        e.setFloat2('uTime', this.time, 0.55);
       };
+      this.chain = [bright, h, v, final];
     }
     // ombre
     const size = q.shadowMap;
@@ -198,7 +234,7 @@ export class LightingRig {
       ts.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
       ts.bias = 0.0006; ts.normalBias = 0.03;
       ts.setDarkness(0);
-      this.torchShadow = ts;
+      this.torchShadow = ts; this.torchWarm = 0;
       this.syncCasters(this.nearTrees);
     }
   }
@@ -263,9 +299,16 @@ export class LightingRig {
     // la matrice della texture proiettata non segue da sola il genitore: va rinfrescata a ogni frame
     this.torch.projectionTextureUpDirection = this.camera.getDirection(Vector3.UpReadOnly);
     const tOn = ti > 0.01;
-    if (this.torch.shadowEnabled !== tOn) this.torch.shadowEnabled = tOn;
-    const tsm = this.torchShadow?.getShadowMap();
-    if (tsm) tsm.refreshRate = tOn ? 1 : 0;
+    // la mappa d'ombra si disegna anche nei primi fotogrammi, a torcia spenta: accenderla poi non costa un'immagine vuota
+    const tsm = this.torchShadow?.getShadowMap(), warm = this.torchWarm < 20;
+    if (tsm) {
+      const extra = this.scene.customRenderTargets, at = extra.indexOf(tsm);
+      if (warm && at < 0) extra.push(tsm); else if (!warm && at >= 0) extra.splice(at, 1);
+      tsm.refreshRate = tOn || warm ? 1 : 0;
+    }
+    if (warm) this.torchWarm++;
+    const tShadow = tOn && !warm;
+    if (this.torch.shadowEnabled !== tShadow) this.torch.shadowEnabled = tShadow;
     this.phone.intensity = clamp01(torch.phoneGlow) * 0.3;
     const wm = this.camera.getWorldMatrix();
     Vector3.TransformCoordinatesFromFloatsToRef(0.22, -0.2, 0.12, wm, this.torchPos);
@@ -318,9 +361,10 @@ export class LightingRig {
   }
 
   dispose(): void {
-    this.final?.dispose(this.camera);
-    this.final = null;
+    for (const p of this.chain) p.dispose(this.camera);
+    this.chain = [];
     this.shadowGenerator?.dispose(); this.shadowGenerator = null;
+    const tm = this.torchShadow?.getShadowMap(), ti = tm ? this.scene.customRenderTargets.indexOf(tm) : -1; if (ti >= 0) this.scene.customRenderTargets.splice(ti, 1);
     this.torchShadow?.dispose(); this.torchShadow = null;
     this.torchTex.dispose(); this.smooth.clear();
     this.beam.dispose(); this.beamMat.dispose();

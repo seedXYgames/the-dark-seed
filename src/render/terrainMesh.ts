@@ -7,6 +7,7 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { MaterialPluginBase } from '@babylonjs/core/Materials/materialPluginBase';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
+import type { BaseTexture } from '@babylonjs/core/Materials/Textures/baseTexture';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import type { Material } from '@babylonjs/core/Materials/material';
 import type { UniformBuffer } from '@babylonjs/core/Materials/uniformBuffer';
@@ -16,10 +17,14 @@ import { WORLD_HALF } from '../core/contracts';
 import { GRID_MAX, GRID_MIN, GRID_N, GRID_STEP, distToSegment } from '../world/terrain';
 import { MASK_N, MASK_STEP, type WorldModel } from '../world/model';
 import { clamp01, mix, sstep } from './envMath';
+import { realAssets } from './realAssets';
 import { TORCH_COLOR, TORCH_PROFILE_GLSL, TORCH_RANGE } from '../core/torch';
 
 /** Stato condiviso da tutti i materiali dell'ambiente (aggiornato una volta per frame). */
-export const envShared = { snow: 0, wet: 0, strip: 0, windX: 0, windZ: 0, time: 0,
+export const envShared = {
+  /** Foschia bassa: intensità, quota del suolo attorno al giocatore, deriva dei banchi. */
+  mist: [0, 0, 0, 0] as [number, number, number, number],
+  snow: 0, wet: 0, strip: 0, windX: 0, windZ: 0, time: 0,
   /** Torcia in coordinate mondo: posizione + livello 0..1, direzione. */
   torchP: [0, 0, 0, 0] as [number, number, number, number], torchD: [0, 0, 1] as [number, number, number] };
 
@@ -37,8 +42,8 @@ export class EnvMaterialPlugin extends MaterialPluginBase {
   override getUniforms() {
     return {
       ubo: [{ name: 'tdsEnv', size: 4, type: 'vec4' }, { name: 'tdsWind', size: 4, type: 'vec4' },
-        { name: 'tdsTorchP', size: 4, type: 'vec4' }, { name: 'tdsTorchD', size: 4, type: 'vec4' }],
-      fragment: '#ifdef TDSENV\nuniform vec4 tdsEnv;\nuniform vec4 tdsTorchP;\nuniform vec4 tdsTorchD;\n#endif\n', vertex: '#ifdef TDSENV\nuniform vec4 tdsWind;\n#endif\n',
+        { name: 'tdsTorchP', size: 4, type: 'vec4' }, { name: 'tdsTorchD', size: 4, type: 'vec4' }, { name: 'tdsMist', size: 4, type: 'vec4' }],
+      fragment: '#ifdef TDSENV\nuniform vec4 tdsEnv;\nuniform vec4 tdsTorchP;\nuniform vec4 tdsTorchD;\nuniform vec4 tdsMist;\n#endif\n', vertex: '#ifdef TDSENV\nuniform vec4 tdsWind;\n#endif\n',
     };
   }
   override bindForSubMesh(ubo: UniformBuffer): void {
@@ -47,6 +52,7 @@ export class EnvMaterialPlugin extends MaterialPluginBase {
     const tp = envShared.torchP, td = envShared.torchD;
     ubo.updateFloat4('tdsTorchP', tp[0], tp[1], tp[2], tp[3]);
     ubo.updateFloat4('tdsTorchD', td[0], td[1], td[2], 0);
+    const m = envShared.mist; ubo.updateFloat4('tdsMist', m[0], m[1], m[2], m[3]);
   }
   override getCustomCode(shaderType: string): { [pointName: string]: string } | null {
     if (shaderType === 'vertex') return {
@@ -91,6 +97,13 @@ float tdsTd=length(tdsTV);
 float tdsTm=tdsEnvTorchMask(tdsTV,tdsTorchD.xyz)*tdsTorchP.w*max(0.0,1.0-pow(tdsTd/${TORCH_RANGE}.0,2.0));
 vec3 tdsFill=baseColor.rgb*vec3(${TORCH_COLOR.map((c) => c.toFixed(3)).join(',')})*(0.18+0.6*smoothstep(4.0,30.0,tdsTd));
 color.rgb=mix(color.rgb,tdsPreFog+tdsFill*tdsTm,clamp(tdsTm*0.92,0.0,1.0));
+// foschia che ristagna nelle conche e tra i tronchi: banchi lenti, più fitti in basso e di notte
+if(tdsMist.x>0.001){
+  float md=distance(vEyePosition.xyz,vPositionW),mh=vPositionW.y-tdsMist.y;
+  float mb=tdsVn(vPositionW.xz*0.021+tdsMist.zw)*0.65+tdsVn(vPositionW.xz*0.063-tdsMist.zw*1.7)*0.35;
+  float mk=tdsMist.x*smoothstep(0.34,0.78,mb)*exp(-max(mh,0.0)*0.3)*smoothstep(7.0,60.0,md)*(1.0-0.6*smoothstep(200.0,600.0,md));
+  color.rgb=mix(color.rgb,vFogColor*1.25+tdsFill*tdsTm*0.25,clamp(mk,0.0,0.8));
+}
 color.rgb=mix(color.rgb,vec3(1.0),tdsEnv.z);
 #endif`,
     };
@@ -140,9 +153,10 @@ export function sampleField(f: Float32Array, x: number, z: number): number {
 
 export const GROUND_TEX = 2048;
 
-function paintGround(model: WorldModel, fields: TerrainFields): Uint8Array {
+/** Colore d'insieme e pesi dei materiali (R prato, G roccia, B ghiaia di sentieri e rive, A foglie morte). */
+function paintGround(model: WorldModel, fields: TerrainFields): { data: Uint8Array; splat: Uint8Array } {
   const N = GROUND_TEX;
-  const data = new Uint8Array(N * N * 4);
+  const data = new Uint8Array(N * N * 4), splat = new Uint8Array(N * N * 4);
   const salt = model.spec.terrain.salt | 0;
   const road = model.spec.terrain.entryRoad;
   const span = GRID_MAX - GRID_MIN;
@@ -181,10 +195,12 @@ function paintGround(model: WorldModel, fields: TerrainFields): Uint8Array {
       const rock = clamp01(sstep(0.55, 0.95, sl + (nB - 0.5) * 0.3) + sstep(0.9, 1.4, sl) * 0.5) * (m > WORLD_HALF - 10 ? 0.75 : 1);
       const rv = 0.24 + 0.16 * nA + 0.05 * (grain - 0.5);
       r = mix(r, rv * 1.02, rock); g = mix(g, rv, rock); b = mix(b, rv * 0.98, rock);
+      let stony = 0;
       // riva: sabbia e fango
       const wd = model.waterDepthAt(x, z);
       if (wd > 0 || model.waterDepthAt(x + 6, z) + model.waterDepthAt(x - 6, z) + model.waterDepthAt(x, z + 6) + model.waterDepthAt(x, z - 6) > 0) {
         const s = wd > 0 ? 1 : 0.6;
+        stony = s;
         const deep = sstep(0.1, 1.2, wd);
         r = mix(r, mix(0.36, 0.10, deep), s); g = mix(g, mix(0.32, 0.105, deep), s); b = mix(b, mix(0.23, 0.09, deep), s);
       }
@@ -203,6 +219,7 @@ function paintGround(model: WorldModel, fields: TerrainFields): Uint8Array {
       }
       if (pmask > 0) {
         const w = sstep(0.12, 0.6, pmask + (grain - 0.5) * 0.25);
+        stony = Math.max(stony, w * (kind === 2 ? 1 : 0.72));
         if (kind === 2) {
           const c = 0.30 + 0.07 * nB + 0.06 * (grain - 0.5);
           const edge = 1 - sstep(0.3, 0.75, pmask); // banchina di ghiaia più chiara
@@ -215,35 +232,87 @@ function paintGround(model: WorldModel, fields: TerrainFields): Uint8Array {
       const gr = 0.9 + 0.2 * grain;
       const o = (pz * N + px) * 4;
       data[o] = Math.min(255, r * gr * 255); data[o + 1] = Math.min(255, g * gr * 255); data[o + 2] = Math.min(255, b * gr * 255); data[o + 3] = 255;
+      splat[o] = open * 255; splat[o + 1] = rock * 255; splat[o + 2] = stony * 255; splat[o + 3] = clamp01(0.25 + litter * 1.3) * 255;
     }
   }
-  return data;
+  return { data, splat };
 }
 
-/** Texture di dettaglio ripetibile: R = variazione di albedo centrata su 0.5. */
-function paintDetail(size: number): Uint8Array {
-  const data = new Uint8Array(size * size * 4);
-  const wrapNoise = (x: number, y: number, period: number, salt: number) => {
-    const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
-    const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
-    const h = (a: number, b: number) => hash2(((a % period) + period) % period, ((b % period) + period) % period, salt);
-    const a = h(ix, iy), b = h(ix + 1, iy), c = h(ix, iy + 1), d = h(ix + 1, iy + 1);
-    return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
-  };
-  for (let y = 0; y < size; y++)
-    for (let x = 0; x < size; x++) {
-      let v = 0;
-      v += 0.15 + wrapNoise((x / size) * 32, (y / size) * 32, 32, 12) * 0.3;
-      v += wrapNoise((x / size) * 96, (y / size) * 96, 96, 13) * 0.25;
-      v += hash2(x, y, 14) * 0.15;
-      // sassolini/aghi: punti chiari e scuri radi
-      const sp = hash2(x >> 1, y >> 1, 15);
-      if (sp > 0.975) v += 0.22; else if (sp < 0.03) v -= 0.2;
-      const o = (y * size + x) * 4;
-      data[o] = Math.max(0, Math.min(255, (0.5 + (v - 0.5) * 1.5) * 255));
-      data[o + 1] = 128; data[o + 2] = 128; data[o + 3] = 128;
-    }
-  return data;
+/**
+ * Suolo fotografico: cinque materiali con normale e quota propria, mescolati secondo i pesi della mappa. Dove due materiali
+ * si incontrano vince quello più alto (la ghiaia affiora tra le foglie). Ogni strato è letto due volte, a scala e
+ * rotazione diverse, e alternato da un rumore largo: la ripetizione non si riconosce.
+ */
+class GroundPlugin extends MaterialPluginBase {
+  constructor(material: Material, private splat: BaseTexture) {
+    super(material, 'TdsGround', 205, { TDSGROUND: false });
+    this._enable(true);
+  }
+  override getClassName(): string { return 'TdsGround'; }
+  override prepareDefines(d: MaterialDefines): void { (d as unknown as Record<string, boolean>).TDSGROUND = true; }
+  override getSamplers(samplers: string[]): void { samplers.push('gSplat', 'gAlb', 'gNor'); }
+  override isReadyForSubMesh(): boolean { return realAssets().ground.isReady() && realAssets().groundN.isReady(); }
+  override bindForSubMesh(ubo: UniformBuffer): void { const a = realAssets(); ubo.setTexture('gSplat', this.splat); ubo.setTexture('gAlb', a.ground); ubo.setTexture('gNor', a.groundN); }
+  override getCustomCode(type: string): { [k: string]: string } | null {
+    if (type !== 'fragment') return null;
+    return {
+      CUSTOM_FRAGMENT_DEFINITIONS: `
+uniform sampler2D gSplat;
+uniform highp sampler2DArray gAlb;
+uniform highp sampler2DArray gNor;
+float gH(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float gVn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(gH(i),gH(i+vec2(1.0,0.0)),f.x),mix(gH(i+vec2(0.0,1.0)),gH(i+vec2(1.0,1.0)),f.x),f.y);}
+void gLayer(float k,vec2 p,vec2 dx,vec2 dy,float s,float alt,out vec3 c,out vec3 n){
+  c=textureGrad(gAlb,vec3(p*s,k),dx*s,dy*s).rgb;n=textureGrad(gNor,vec3(p*s,k),dx*s,dy*s).rgb;
+  if(alt>0.01){
+    mat2 R=mat2(0.8,0.6,-0.6,0.8);vec2 q=R*p*s*0.61+0.37,qx=R*dx*s*0.61,qy=R*dy*s*0.61;
+    vec3 c2=textureGrad(gAlb,vec3(q,k),qx,qy).rgb,n2=textureGrad(gNor,vec3(q,k),qx,qy).rgb;
+    n2.xy=(n2.xy*2.0-1.0)*R*0.5+0.5;c=mix(c,c2,alt);n=mix(n,n2,alt);
+  }
+}
+vec3 gNw;float gWetK;`,
+      CUSTOM_FRAGMENT_UPDATE_DIFFUSE: `
+{
+  vec2 gp=vPositionW.xz,gx=dFdx(gp),gy=dFdy(gp);
+  vec4 w4=texture2D(gSplat,vDiffuseUV);
+  float alt=smoothstep(0.35,0.65,gVn(gp*0.23)),br=gVn(gp*0.9)-0.5;
+  float wr=smoothstep(0.25,0.7,w4.g+br*0.3),wp=clamp(w4.b*1.15+br*0.25*step(0.02,w4.b),0.0,1.0)*(1.0-wr),wg=smoothstep(0.2,0.8,w4.r+br*0.5);
+  float w[5];
+  w[3]=wp;w[2]=wr;float rest=max(0.0,1.0-wp-wr);w[1]=rest*wg;w[0]=rest*(1.0-wg)*smoothstep(0.15,0.75,w4.a+br*0.5);w[4]=max(0.0,rest-w[1]-w[0]);
+  vec3 acc=vec3(0.0),nac=vec3(0.0);float tot=0.0;
+  float sc[5];sc[0]=0.42;sc[1]=0.36;sc[2]=0.21;sc[3]=0.4;sc[4]=0.33;
+  for(int k=0;k<5;k++){
+    if(w[k]<0.02)continue;
+    vec3 c,n;
+    if(k==2&&normalW.y<0.72){
+      // pareti: la roccia si proietta di lato, altrimenti si stira
+      vec2 sp=abs(normalW.x)+0.12*br>abs(normalW.z)?vPositionW.zy:vPositionW.xy;
+      gLayer(2.0,sp,dFdx(sp),dFdy(sp),0.13,alt,c,n);
+    }else gLayer(float(k),gp,gx,gy,sc[k],alt,c,n);
+    if(k==3)c=mix(vec3(dot(c,vec3(0.3,0.59,0.11))),c,0.55);
+    float q=w[k]*pow(0.25+n.z,4.0)+w[k]*w[k]*w[k]*0.4;
+    acc+=c*q;nac+=n*q;tot+=q;
+  }
+  acc/=tot;nac/=tot;
+  float gd=distance(vEyePosition.xyz,vPositionW),far=smoothstep(35.0,160.0,gd);
+  vec3 macro=baseColor.rgb;macro=mix(vec3(dot(macro,vec3(0.3,0.59,0.11))),macro,0.68);float ml=max(0.04,dot(macro,vec3(0.3,0.59,0.11)));
+  // la mappa dipinta dà la tinta della zona, la fotografia la materia
+  vec3 det=acc*mix(vec3(1.0),macro/ml,0.42)*(0.5+ml*2.3)*(0.86+0.28*gVn(gp*0.045+3.0))*1.12;
+  baseColor.rgb=mix(det,macro*0.92,far*0.45);
+  vec2 gn=(nac.xy*2.0-1.0)*mix(1.25,0.35,far);
+  // la neve copre e addolcisce
+  float sn=tdsEnv.x*smoothstep(tdsEnv.w,tdsEnv.w+0.3,normalW.y);
+  if(sn>0.01){vec3 c5,n5;gLayer(5.0,gp,gx,gy,0.3,alt,c5,n5);gn=mix(gn,(n5.xy*2.0-1.0)*0.9,sn);}
+  gNw=normalize(normalW+vec3(gn.x,0.0,gn.y)*0.95);
+  // pozze: con la pioggia l'acqua riempie le conche
+  gWetK=tdsEnv.y*(1.0-sn)*(0.35+0.65*smoothstep(0.55,0.2,nac.z)*smoothstep(0.35,0.7,gVn(gp*0.35))*smoothstep(0.93,0.99,normalW.y));
+  gNw=normalize(mix(gNw,normalW,gWetK*0.7));
+}`,
+      CUSTOM_FRAGMENT_BEFORE_LIGHTS: 'normalW=gNw;\n',
+      // il cielo si specchia nel bagnato, di più a sguardo radente
+      CUSTOM_FRAGMENT_BEFORE_FOG: 'color.rgb+=vFogColor*(0.06+0.9*pow(1.0-max(dot(viewDirectionW,normalW),0.0),4.0))*gWetK*0.75;\n',
+    };
+  }
 }
 
 // ---------------------------------------------------------------- mesh
@@ -255,24 +324,27 @@ export class TerrainRenderer {
   readonly material: StandardMaterial;
   readonly fields: TerrainFields;
   private groundTex: RawTexture;
-  private detailTex: RawTexture;
+  private splatTex: RawTexture;
+  private painted: Uint8Array;
+  /** Colore dipinto del suolo in un punto (0..1). */
+  groundColor = (x: number, z: number, out: [number, number, number]): void => {
+    const c = (v: number) => Math.max(0, Math.min(GROUND_TEX - 1, Math.floor(((v - GRID_MIN) / (GRID_MAX - GRID_MIN)) * GROUND_TEX))), o = (c(z) * GROUND_TEX + c(x)) * 4;
+    for (let k = 0; k < 3; k++) out[k] = this.painted[o + k] / 255;
+  };
   private drySpec = 0.03;
 
   constructor(private scene: Scene, model: WorldModel) {
     this.fields = buildFields(model);
-    this.groundTex = RawTexture.CreateRGBATexture(paintGround(model, this.fields), GROUND_TEX, GROUND_TEX, scene, true, false, Texture.TRILINEAR_SAMPLINGMODE);
+    const painted = paintGround(model, this.fields);
+    this.groundTex = RawTexture.CreateRGBATexture(painted.data, GROUND_TEX, GROUND_TEX, scene, true, false, Texture.TRILINEAR_SAMPLINGMODE);
     this.groundTex.wrapU = this.groundTex.wrapV = Texture.CLAMP_ADDRESSMODE;
     this.groundTex.anisotropicFilteringLevel = 8;
-    this.detailTex = RawTexture.CreateRGBATexture(paintDetail(256), 256, 256, scene, true, false, Texture.TRILINEAR_SAMPLINGMODE);
-    this.detailTex.wrapU = this.detailTex.wrapV = Texture.WRAP_ADDRESSMODE;
-    this.detailTex.uScale = this.detailTex.vScale = (GRID_MAX - GRID_MIN) / 2.6;
-    this.detailTex.anisotropicFilteringLevel = 8;
+    this.painted = painted.data;
+    this.splatTex = RawTexture.CreateRGBATexture(painted.splat, GROUND_TEX, GROUND_TEX, scene, true, false, Texture.TRILINEAR_SAMPLINGMODE);
+    this.splatTex.wrapU = this.splatTex.wrapV = Texture.CLAMP_ADDRESSMODE;
     const mat = makeEnvMaterial('tds.terrain', scene, 0.2);
     mat.diffuseTexture = this.groundTex;
-    mat.detailMap.texture = this.detailTex;
-    mat.detailMap.isEnabled = true;
-    mat.detailMap.diffuseBlendLevel = 0.34;
-    mat.detailMap.bumpLevel = 0;
+    new GroundPlugin(mat, this.splatTex);
     this.material = mat;
 
     const h = model.heights;
@@ -331,7 +403,7 @@ export class TerrainRenderer {
     this.chunks.length = 0;
     this.material.dispose();
     this.groundTex.dispose();
-    this.detailTex.dispose();
+    this.splatTex.dispose();
   }
 }
 

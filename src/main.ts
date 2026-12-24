@@ -20,6 +20,8 @@ import { EYE_HEIGHT, GameSession, type PlayerInput } from './game/session';
 import { t } from './i18n/strings';
 import { Sharpness } from './render/sharpness';
 import { EnvironmentRenderer } from './render/environment';
+import { RealAssets, setRealAssets } from './render/realAssets';
+import { prepareTrees } from './render/impostors';
 import { WorldObjectsRenderer } from './render/worldObjects';
 import { seedMysteries } from './sim/mysteries';
 import { createSimulation } from './sim/simulation';
@@ -580,4 +582,9 @@ function exposeDev() {
   };
 }
 
-showMenu();
+// materiali e modelli si caricano una volta sola, poi si apre il menu
+ui.show('loading');
+ui.setLoadingProgress(0.02);
+void RealAssets.load(engine, (f) => ui.setLoadingProgress(0.02 + 0.6 * f))
+  .then((a) => { setRealAssets(a); return prepareTrees(a); })
+  .then(() => showMenu());
